@@ -163,7 +163,7 @@ function itemHtml(it,l,rank,sort){
   if(isDest(l)&&pending&&!l.dest.includes(it.by))actions=btn('accept',it.id,'Ajouter à ma liste')+btn('refuse',it.id,'Refuser');
   if(!isDest(l)){
     if(pending)status='<p><small>Proposée au destinataire, en attente de réponse.</small></p>';
-    if(!g){actions=it.struck?'':btn('gift',it.id,'🎁 Offrir')}
+    if(!g){actions=it.struck||(tab==='events'&&db.events.find(e=>e.id===eventId)?.closed)?'':btn('gift',it.id,'🎁 Offrir')}
     else{
       status+=`<p><b>${g.price?'Acheté':'Réservé'}</b>${ev||mine?` par ${esc(g.by)}`:''}${ev?`, ${esc(ev.name)}`:''}${ev&&g.price?`, ${eur(g.price)}`:''}</p>`;
       if(mine)actions=btn('gift',it.id,'💶 Paiement et parts')+btn('free',it.id,'Annuler');
@@ -190,9 +190,9 @@ const views={
   },
   events:()=>{
     const e=myEvents().find(x=>x.id===eventId);
-    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+(myEvents().map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">📅 <b>${esc(x.name)}</b> <small>${esc(x.date)}</small><br><small>${esc(x.members.join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>');
+    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+([...myEvents()].sort((a,b)=>!!a.closed-!!b.closed).map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">${x.closed?'🔒':'📅'} <b>${esc(x.name)}</b>${x.closed?' (clos)':''} <small>${esc(x.date)}</small><br><small>${esc(x.members.join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>');
     const shown=allLists().filter(l=>!isDest(l)&&[l.owner,...l.dest].some(p=>e.members.includes(p)));
-    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.creator===me()?btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,false)).join('')||'<p>Aucune idée pour le moment.</p>'}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
+    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,false)).join('')||'<p>Aucune idée pour le moment.</p>'}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
   },
   budget:()=>myEvents().map(e=>{
     const net={},lines=[];
@@ -225,6 +225,7 @@ function render(){
 /* Actions */
 const itemOf=(d,id)=>{const i=d.items.find(x=>x.id===id);if(!i)throw Error('Ce cadeau n’existe plus.');return i};
 const canEdit=g=>[g.by,g.creator,...g.parts].includes(me());
+const openEvents=()=>myEvents().filter(e=>!e.closed);
 const sharesOf=g=>g.shares||g.parts.map((p,i)=>Math.floor(g.price/g.parts.length)+(i<g.price%g.parts.length?1:0));
 async function itemForm(it,extra=[]){
   const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['budget','Prix estimé / max (€)','text',it.budget||''],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
@@ -249,6 +250,7 @@ const actions={
   async dropList(id){
     if(await ask('Supprimer cette liste et ses idées ?',[]))mutate(d=>{const l=d.lists.find(x=>x.id===id);if(l)l.deleted=true});
   },
+  close:id=>mutate(d=>{const e=d.events.find(x=>x.id===id);if(e)e.closed=!e.closed}),
   async dropEvent(id){
     if(!await ask('Supprimer cet événement ? Ses réservations et ses comptes seront effacés.',[]))return;
     mutate(d=>{d.events=d.events.filter(e=>e.id!==id);d.payments=d.payments.filter(p=>p.event!==id);d.items.forEach(i=>{if(i.gift?.event===id)delete i.gift})});
@@ -301,8 +303,8 @@ const actions={
     const it=itemOf(db,id),g=it.gift,l=db.lists.find(x=>x.id===it.list),before=JSON.stringify(g);
     let ev=myEvents().find(e=>e.id===(g?g.event:eventId));
     if(!ev){
-      if(!myEvents().length)return say('Créez ou rejoignez d’abord un événement.');
-      const c=await ask('Pour quel événement ?',[['event','Événement','select','',myEvents().map(e=>[e.id,e.name])]]);
+      if(!openEvents().length)return say('Aucun événement ouvert : créez-en un ou rouvrez-en un.');
+      const c=await ask('Pour quel événement ?',[['event','Événement','select','',openEvents().map(e=>[e.id,e.name])]]);
       if(!c)return;
       ev=myEvents().find(e=>e.id===c.event);
     }
@@ -326,7 +328,7 @@ const actions={
       gift.shares[n.findIndex(x=>x>0)]+=price-gift.shares.reduce((a,b)=>a+b,0);
       if(pct)gift.pct=n;
     }
-    mutate(d=>{const i=itemOf(d,id);if(JSON.stringify(i.gift)!==before)throw Error('La réservation vient de changer, réessayez.');if(!g&&i.struck)throw Error('Ce cadeau vient d’être barré.');i.gift=gift});
+    mutate(d=>{const i=itemOf(d,id);if(JSON.stringify(i.gift)!==before)throw Error('La réservation vient de changer, réessayez.');if(!g&&d.events.find(e=>e.id===ev.id)?.closed)throw Error('Cet événement vient d’être clos.');if(!g&&i.struck)throw Error('Ce cadeau vient d’être barré.');i.gift=gift});
   },
   free:id=>mutate(d=>{const i=itemOf(d,id);if(!i.gift||!canEdit(i.gift))throw Error('La réservation a changé.');delete i.gift}),
   async event(id){
