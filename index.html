@@ -51,7 +51,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],family:{}});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='';
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
@@ -128,6 +128,23 @@ function showPhotos(){
 }
 const picture=(l,cls)=>l.photo?`<img class="${cls}" data-photo="${esc(l.photo)}" alt="">`:link(l.image)?`<img class="${cls}" src="${esc(l.image)}" alt="" referrerpolicy="no-referrer">`:'';
 
+/* Répartition : parts égales, en % ou en euros (montants en centimes) */
+const MODES=[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros']];
+async function split(v,old){
+  const price=v.price?Math.round(num(v.price)*100):0,parts=v.parts,mode=v.mode;
+  if(!parts.length||!(price>=0)){say('Vérifiez le montant et les participants.');return null}
+  if(mode==='equal')return{price,parts,mode};
+  if(!price){say('Indiquez le montant pour une répartition inégale.');return null}
+  const pct=mode==='pct';
+  const w=await ask(pct?'Parts en % (total 100)':`Parts en euros (total ${eur(price)})`,parts.map((p,i)=>{const k=old?.mode===mode?old.parts.indexOf(p):-1;return['s'+i,esc(p),'text',k<0?'':pct?old.pct[k]:old.shares[k]/100]}));
+  if(!w)return null;
+  const n=parts.map((p,i)=>num(w['s'+i]||0));
+  if(n.some(x=>!(x>=0))||Math.abs(n.reduce((a,b)=>a+b,0)-(pct?100:price/100))>.001){say('Le total des parts ne correspond pas, rien n’a été enregistré.');return null}
+  const shares=n.map(x=>Math.round(pct?price*x/100:x*100));
+  shares[n.findIndex(x=>x>0)]+=price-shares.reduce((a,b)=>a+b,0);
+  return{price,parts,mode,shares,...(pct&&{pct:n})};
+}
+
 /* Formulaire générique */
 function ask(title,fields){
   const dlg=$('dialog'),f=$('dialog form');
@@ -196,23 +213,23 @@ const views={
   },
   budget:()=>myEvents().map(e=>{
     const net={},lines=[];
-    for(const it of db.items){
-      const g=it.gift,l=db.lists.find(x=>x.id===it.list);
-      if(!g||!g.price||g.event!==e.id||!l||isDest(l))continue;
-      const sh=sharesOf(g),share=i=>sh[i];
+    const gifts=db.items.map(it=>{const l=db.lists.find(x=>x.id===it.list);return it.gift&&l&&!isDest(l)&&{label:'🎁 '+it.title,g:it.gift}}).filter(Boolean);
+    for(const {label,g,id} of [...gifts,...db.expenses.map(x=>({label:'🧾 '+x.label,g:x,id:x.id}))]){
+      if(!g.price||g.event!==e.id)continue;
+      const sh=sharesOf(g);
       g.parts.forEach((p,i)=>{
         if(p===g.by)return;
-        if(p===me())net[g.by]=(net[g.by]||0)-share(i);
-        if(g.by===me())net[p]=(net[p]||0)+share(i);
+        if(p===me())net[g.by]=(net[g.by]||0)-sh[i];
+        if(g.by===me())net[p]=(net[p]||0)+sh[i];
       });
-      if(g.by===me()||g.parts.includes(me()))lines.push(`<li>${esc(it.title)} : ${eur(g.price)} avancés par ${esc(g.by)}, répartis : ${g.parts.map((p,i)=>esc(p)+' '+eur(sh[i])).join(', ')}</li>`);
+      if(canEdit(g))lines.push(`<li>${esc(label)} : ${eur(g.price)} avancés par ${esc(g.by)}, répartis : ${g.parts.map((p,i)=>esc(p)+' '+eur(sh[i])).join(', ')}${id?`<div>${btn('expense',id,'✏️ Modifier')} ${btn('dropExpense',id,'🗑️ Supprimer')}</div>`:''}</li>`);
     }
     for(const p of db.payments.filter(p=>p.event===e.id)){
       if(p.from===me())net[p.to]=(net[p.to]||0)+p.amount;
       if(p.to===me())net[p.from]=(net[p.from]||0)-p.amount;
     }
     const due=Object.entries(net).filter(([,v])=>v).map(([p,v])=>`<div class="item ${v<0?'p1':'p2'}">${v<0?`Vous devez <b>${eur(-v)}</b> à ${esc(p)}`:`${esc(p)} vous doit <b>${eur(v)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(p)}" data-v="${v}">Marquer remboursé</button></div>`).join('');
-    return`<h2>${esc(e.name)}</h2>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<ul>${lines.join('')}</ul>`;
+    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<ul>${lines.join('')}</ul>`;
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
 function render(){
@@ -251,9 +268,29 @@ const actions={
     if(await ask('Supprimer cette liste et ses idées ?',[]))mutate(d=>{const l=d.lists.find(x=>x.id===id);if(l)l.deleted=true});
   },
   close:id=>mutate(d=>{const e=d.events.find(x=>x.id===id);if(e)e.closed=!e.closed}),
+  async expense(id,b){
+    const x=db.expenses.find(x=>x.id===id),before=JSON.stringify(x);
+    const ev=myEvents().find(e=>e.id===(x?x.event:b.dataset.ev));
+    if(!ev)return;
+    const people=[...new Set([...ev.members,...(x?.parts||[])])];
+    const v=await ask('Dépense',[['label','Intitulé (repas, emballage…)','text',x?.label||''],['by','Qui paye ?','select',x?.by||me(),people.map(p=>[p,p])],['price','Montant en euros','text',x?x.price/100:''],['parts','Qui participe ?','checks',x?.parts||ev.members,people],['mode','Répartition (avancé)','select',x?.mode||'equal',MODES]]);
+    if(!v)return;
+    if(!v.label||!(num(v.price)>0))return say('Indiquez un intitulé et un montant.');
+    const part=await split(v,x);
+    if(!part)return;
+    const data={id:x?.id||uid(),event:ev.id,label:v.label,by:v.by,creator:x?.creator||me(),...part};
+    mutate(d=>{
+      const k=d.expenses.findIndex(y=>y.id===data.id);
+      if(x&&JSON.stringify(d.expenses[k])!==before)throw Error('Cette dépense vient de changer, réessayez.');
+      k<0?d.expenses.push(data):d.expenses[k]=data;
+    });
+  },
+  async dropExpense(id){
+    if(await ask('Supprimer cette dépense ?',[]))mutate(d=>{d.expenses=d.expenses.filter(x=>x.id!==id)});
+  },
   async dropEvent(id){
     if(!await ask('Supprimer cet événement ? Ses réservations et ses comptes seront effacés.',[]))return;
-    mutate(d=>{d.events=d.events.filter(e=>e.id!==id);d.payments=d.payments.filter(p=>p.event!==id);d.items.forEach(i=>{if(i.gift?.event===id)delete i.gift})});
+    mutate(d=>{d.events=d.events.filter(e=>e.id!==id);d.expenses=d.expenses.filter(x=>x.event!==id);d.payments=d.payments.filter(p=>p.event!==id);d.items.forEach(i=>{if(i.gift?.event===id)delete i.gift})});
   },
   async config(){
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
@@ -311,23 +348,11 @@ const actions={
     const people=ev.members.filter(m=>!l.dest.includes(m));
     if(!people.length)return say('Aucun participant possible pour ce cadeau.');
     const mode=g?.mode||'equal';
-    const v=await ask('Offrir : '+it.title,[['by','Qui paye ?','select',g?.by||me(),people.map(p=>[p,p])],['price','Prix en euros (vide si pas encore acheté)','text',g?.price?g.price/100:''],['parts','Qui participe ?','checks',g?.parts||[me()],people],['mode','Répartition (avancé)','select',mode,[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros']]]]);
+    const v=await ask('Offrir : '+it.title,[['by','Qui paye ?','select',g?.by||me(),people.map(p=>[p,p])],['price','Prix en euros (vide si pas encore acheté)','text',g?.price?g.price/100:''],['parts','Qui participe ?','checks',g?.parts||[me()],people],['mode','Répartition (avancé)','select',mode,MODES]]);
     if(!v)return;
-    const price=v.price?Math.round(num(v.price)*100):0,parts=v.parts;
-    if(!parts.length||!(price>=0))return say('Vérifiez le prix et les participants.');
-    const gift={by:v.by,creator:g?.creator||me(),event:ev.id,price,parts,mode:v.mode};
-    if(v.mode!=='equal'){
-      if(!price)return say('Indiquez le prix pour une répartition inégale.');
-      const pct=v.mode==='pct';
-      const w=await ask(pct?'Parts en % (total 100)':`Parts en euros (total ${eur(price)})`,parts.map((p,i)=>['s'+i,esc(p),'text',g?.mode===v.mode&&g.parts.indexOf(p)>=0?(pct?g.pct[g.parts.indexOf(p)]:g.shares[g.parts.indexOf(p)]/100):'']));
-      if(!w)return;
-      const n=parts.map((p,i)=>num(w['s'+i]||0));
-      const total=n.reduce((a,b)=>a+b,0);
-      if(n.some(x=>!(x>=0))||Math.abs(total-(pct?100:price/100))>.001)return say('Le total des parts ne correspond pas, rien n’a été enregistré.');
-      gift.shares=n.map(x=>Math.round(pct?price*x/100:x*100));
-      gift.shares[n.findIndex(x=>x>0)]+=price-gift.shares.reduce((a,b)=>a+b,0);
-      if(pct)gift.pct=n;
-    }
+    const part=await split(v,g);
+    if(!part)return;
+    const gift={by:v.by,creator:g?.creator||me(),event:ev.id,...part};
     mutate(d=>{const i=itemOf(d,id);if(JSON.stringify(i.gift)!==before)throw Error('La réservation vient de changer, réessayez.');if(!g&&d.events.find(e=>e.id===ev.id)?.closed)throw Error('Cet événement vient d’être clos.');if(!g&&i.struck)throw Error('Ce cadeau vient d’être barré.');i.gift=gift});
   },
   free:id=>mutate(d=>{const i=itemOf(d,id);if(!i.gift||!canEdit(i.gift))throw Error('La réservation a changé.');delete i.gift}),
