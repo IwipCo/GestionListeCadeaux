@@ -24,7 +24,7 @@ nav .on{border-bottom:3px solid var(--ribbon);font-weight:700}
 .drag{outline:2px dashed var(--ribbon)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.8rem}
 .cards .gift{aspect-ratio:3/4;background:linear-gradient(90deg,transparent 44%,var(--ribbon) 44% 56%,transparent 56%) var(--card);border:2px solid var(--main);color:var(--ink);display:flex;flex-direction:column;justify-content:flex-end;padding:0;overflow:hidden}
-.gift span{background:var(--card);width:100%;padding:.5rem}
+.gift{position:relative}.gift img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.cover{max-width:100%;max-height:12rem;display:block}.gift span{position:relative;background:var(--card);width:100%;padding:.5rem}
 .open{grid-column:1/-1}.flip{animation:flip .4s}
 @keyframes flip{from{transform:rotateY(90deg)}}
 @media(prefers-reduced-motion:reduce){.flip{animation:none}}
@@ -47,7 +47,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[]});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],family:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='';
 const opened=new Set();
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
@@ -107,6 +107,7 @@ function ask(title,fields){
   f.innerHTML=`<h2>${esc(title)}</h2>`+fields.map(([k,label,type,val,opts])=>{
     if(type==='select')return`<label>${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v==val?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
     if(type==='checks')return`<fieldset><legend>${label}</legend>${opts.map(o=>`<label><input type="checkbox" name="${k}" value="${esc(o)}" ${val.includes(o)?'checked':''}> ${esc(o)}</label>`).join('')}</fieldset>`;
+    if(type==='check')return`<label><input type="checkbox" name="${k}" value="1"> ${label}</label>`;
     return`<label>${label}<input name="${k}" type="${type}" value="${esc(val)}"></label>`;
   }).join('')+'<p class="row"><button value="ok">Valider</button><button value="no" formnovalidate>Annuler</button></p>';
   dlg.returnValue='';dlg.showModal();
@@ -118,9 +119,11 @@ function ask(title,fields){
 }
 
 /* Règles de visibilité */
+const title=l=>!l.name||l.name==='Liste de '+l.owner?'Liste de '+l.dest.join(' et '):l.name;
+const family=()=>db.family[me()]||[];
 const myEvents=()=>db.events.filter(e=>e.members.includes(me()));
 const isDest=l=>l.dest.includes(me());
-const visible=(it,l)=>isDest(l)?!it.deleted&&l.dest.includes(it.by):!it.deleted||!!it.gift;
+const visible=(it,l)=>isDest(l)?!it.deleted&&(l.dest.includes(it.by)||it.accepted||it.share):!it.deleted||!!it.gift;
 
 /* Affichage */
 const btn=(a,id,t)=>`<button data-a="${a}" data-id="${id||''}">${t}</button>`;
@@ -128,10 +131,13 @@ const link=u=>/^https?:\/\//i.test(u)?u:'';
 function itemHtml(it,l,rank,sort){
   const g=it.gift,mine=g&&g.by===me(),ev=g&&myEvents().find(e=>e.id===g.event);
   let status='',actions='';
+  const pending=it.share&&!it.accepted;
+  if(isDest(l)&&pending&&!l.dest.includes(it.by))actions=btn('accept',it.id,'Ajouter à ma liste')+btn('refuse',it.id,'Refuser');
   if(!isDest(l)){
+    if(pending)status='<p><small>Proposée au destinataire, en attente de réponse.</small></p>';
     if(!g){actions=btn('take',it.id,'Je m’en occupe')}
     else{
-      status=`<p><b>${g.price?'Acheté':'Réservé'}</b>${ev||mine?` par ${esc(g.by)}`:''}${ev?`, ${esc(ev.name)}`:''}${ev&&g.price?`, ${eur(g.price)}`:''}</p>`;
+      status+=`<p><b>${g.price?'Acheté':'Réservé'}</b>${ev||mine?` par ${esc(g.by)}`:''}${ev?`, ${esc(ev.name)}`:''}${ev&&g.price?`, ${eur(g.price)}`:''}</p>`;
       if(mine)actions=btn('buy',it.id,g.price?'Modifier l’achat':'Noter l’achat')+btn('free',it.id,'Annuler');
     }
   }
@@ -145,13 +151,13 @@ const rankOf=i=>i.order??i.prio*1000;
 const itemsOf=l=>db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>rankOf(a)-rankOf(b));
 const isMine=l=>l.owner===me()||isDest(l);
 const who=l=>`<small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>`;
-const listHtml=l=>`<h2>${esc(l.name)}</h2>${who(l)}<div>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,isMine(l))).join('')}</div><p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'Supprimer la liste'):''}</p>`;
-const lists=mine=>db.lists.filter(l=>!l.deleted&&isMine(l)===mine);
+const listHtml=l=>`<h2>${esc(title(l))}</h2>${link(l.image)?`<img class="cover" src="${esc(l.image)}" alt="" referrerpolicy="no-referrer">`:''}${who(l)}<div>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,isMine(l))).join('')}</div><p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'Supprimer la liste'):''}</p>`;
+const allLists=()=>db.lists.filter(l=>!l.deleted);
 const views={
-  mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(lists(true).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
-  others:()=>`<div class="cards">`+lists(false).map(l=>opened.has(l.id)
+  mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(allLists().filter(isMine).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
+  others:()=>`<div class="cards">`+allLists().map(l=>opened.has(l.id)
     ?`<section class="open ${flipped===l.id?'flip':''}">${btn('flip',l.id,'Retourner la carte')}${listHtml(l)}</section>`
-    :`<button class="gift" data-a="flip" data-id="${l.id}"><span><b>${esc(l.name)}</b><br><small>${esc(l.dest.join(', '))}, ${itemsOf(l).length} idée(s)</small></span></button>`).join('')+'</div>'+(lists(false).length?'':'<p>Personne d’autre n’a encore de liste.</p>'),
+    :`<button class="gift" data-a="flip" data-id="${l.id}">${link(l.image)?`<img src="${esc(l.image)}" alt="" referrerpolicy="no-referrer">`:''}<span><b>${esc(title(l))}</b><br><small>${esc(l.dest.join(', '))}, ${itemsOf(l).length} idée(s)</small></span></button>`).join('')+'</div>'+(allLists().length?'':'<p>Aucune liste pour le moment.</p>'),
   events:()=>`<p>${btn('event','','Nouvel événement')}</p>`+(myEvents().map(e=>`<div class="item"><b>${esc(e.name)}</b> <small>${esc(e.date)}</small><p>${esc(e.members.join(', '))}</p>${e.creator===me()?btn('event',e.id,'Modifier')+btn('dropEvent',e.id,'Supprimer'):''}</div>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>'),
   budget:()=>myEvents().map(e=>{
     const net={},lines=[];
@@ -175,7 +181,7 @@ const views={
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
 function render(){
-  $('nav').innerHTML=[['mine','Mes listes'],['others','Voir les autres listes'],['events','Événements'],['budget','Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
+  $('nav').innerHTML=[['mine','Mes listes'],['others','Voir toutes les listes'],['events','Événements'],['budget','Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
   $('main').innerHTML=`<small>Connecté : ${esc(me())}</small>`+views[tab]();
   flipped='';
 }
@@ -183,8 +189,8 @@ function render(){
 /* Actions */
 const itemOf=(d,id)=>{const i=d.items.find(x=>x.id===id);if(!i)throw Error('Ce cadeau n’existe plus.');return i};
 const mineOnly=i=>{if(i.gift?.by!==me())throw Error('La réservation a changé, actualisez.')};
-async function itemForm(it){
-  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['budget','Prix estimé / max (€)','text',it.budget||''],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||'']]);
+async function itemForm(it,extra=[]){
+  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['budget','Prix estimé / max (€)','text',it.budget||''],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
   return v&&v.title?{...v,budget:num(v.budget)>0?num(v.budget):0}:null;
 }
 const actions={
@@ -206,6 +212,7 @@ const actions={
   async config(){
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button></p>');
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg=v;store();
@@ -213,16 +220,27 @@ const actions={
   },
   async list(id){
     const l=db.lists.find(x=>x.id===id);
-    const v=await ask('Liste',[['name','Nom de la liste','text',l?.name||'Liste de '+me()],['dest','Qui recevra ces cadeaux ?','checks',l?.dest||[me()],db.people],['other','Autres prénoms (enfant…), séparés par des virgules','text','']]);
+    const people=[...new Set([me(),...family(),...(l?.dest||[])])];
+    const v=await ask('Liste',[['dest','Pour qui ? (ajoutez vos proches dans Réglages)','checks',l?.dest||[],people],['name','Nom (vide : « Liste de » suivi du prénom)','text',l&&title(l)===l.name?l.name:''],['image','Image de la liste (adresse https)','url',l?.image||'']]);
     if(!v)return;
-    const extra=v.other.split(',').map(s=>s.trim()).filter(Boolean);
-    const dest=[...new Set([...v.dest,...extra.map(n=>db.people.find(p=>p.toLowerCase()===n.toLowerCase())||n)])];
-    if(!v.name||!dest.length)return say('Indiquez un nom et au moins un destinataire.');
-    mutate(d=>{addPeople(d,dest);const x=d.lists.find(x=>x.id===id);x?Object.assign(x,{name:v.name,dest}):d.lists.push({id:uid(),name:v.name,dest,owner:me()})});
+    if(!v.dest.length)return say('Choisissez au moins un destinataire.');
+    mutate(d=>{const x=d.lists.find(x=>x.id===id);x?Object.assign(x,v):d.lists.push({id:uid(),owner:me(),...v})});
   },
+  async family(){
+    $('dialog').close();
+    await new Promise(r=>setTimeout(r,50));
+    const v=await ask('Mes proches',[['keep','Personnes que je gère (décocher pour retirer)','checks',family(),family()],['add','Ajouter des prénoms (enfant, conjoint), séparés par des virgules','text','']]);
+    if(!v)return;
+    const added=v.add.split(',').map(n=>n.trim()).filter(Boolean).map(n=>db.people.find(p=>p.toLowerCase()===n.toLowerCase())||n);
+    const names=[...new Set([...v.keep,...added])].filter(n=>n!==me());
+    mutate(d=>{addPeople(d,names);d.family[me()]=names});
+  },
+  accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
+  refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
-    const v=await itemForm({});
-    if(v)mutate(d=>d.items.push({id:uid(),list,by:me(),order:Date.now(),...v}));
+    const l=db.lists.find(x=>x.id===list);
+    const v=await itemForm({},isDest(l)?[]:[['share','Montrer cette idée à la personne concernée (elle pourra l’accepter)','check','']]);
+    if(v)mutate(d=>d.items.push({id:uid(),list,by:me(),order:Date.now(),...v,share:!!v.share}));
   },
   async edit(id){
     const v=await itemForm(itemOf(db,id));
