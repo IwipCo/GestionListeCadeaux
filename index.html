@@ -51,7 +51,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{}});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='';
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
@@ -129,11 +129,18 @@ function showPhotos(){
 const picture=(l,cls)=>l.photo?`<img class="${cls}" data-photo="${esc(l.photo)}" alt="">`:link(l.image)?`<img class="${cls}" src="${esc(l.image)}" alt="" referrerpolicy="no-referrer">`:'';
 
 /* Répartition : parts égales, en % ou en euros (montants en centimes) */
-const MODES=[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros']];
+const MODES=[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros'],['weight','Selon le nombre de parts (réglages)']];
+const weight=p=>db.weights[p]||1;
 async function split(v,old){
   const price=v.price?Math.round(num(v.price)*100):0,parts=v.parts,mode=v.mode;
   if(!parts.length||!(price>=0)){say('Vérifiez le montant et les participants.');return null}
   if(mode==='equal')return{price,parts,mode};
+  if(mode==='weight'){
+    const total=parts.reduce((a,p)=>a+weight(p),0),shares=parts.map(p=>Math.floor(price*weight(p)/total));
+    let rest=price-shares.reduce((a,b)=>a+b,0);
+    for(let i=0;rest>0;i++,rest--)shares[i%shares.length]++;
+    return{price,parts,mode,shares};
+  }
   if(!price){say('Indiquez le montant pour une répartition inégale.');return null}
   const pct=mode==='pct';
   const w=await ask(pct?'Parts en % (total 100)':`Parts en euros (total ${eur(price)})`,parts.map((p,i)=>{const k=old?.mode===mode?old.parts.indexOf(p):-1;return['s'+i,esc(p),'text',k<0?'':pct?old.pct[k]:old.shares[k]/100]}));
@@ -199,6 +206,26 @@ const isMine=l=>l.owner===me()||isDest(l);
 const who=l=>`<small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>`;
 const listHtml=l=>`<section class="list"><h2>${esc(title(l))}</h2>${picture(l,'cover')}${who(l)}<div>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,isMine(l))).join('')}</div><p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'🗑️ Supprimer la liste'):''}</p></section>`;
 const allLists=()=>db.lists.filter(l=>!l.deleted);
+function transfers(d,ev){
+  const net={},add=(p,v)=>net[p]=(net[p]||0)+v;
+  const gifts=d.items.filter(i=>i.gift&&d.lists.some(l=>l.id===i.list)).map(i=>i.gift);
+  for(const g of [...gifts,...d.expenses]){
+    if(!g.price||g.event!==ev)continue;
+    const sh=sharesOf(g);
+    add(g.by,g.price);g.parts.forEach((p,i)=>add(p,-sh[i]));
+  }
+  for(const p of d.payments)if(p.event===ev){add(p.from,p.amount);add(p.to,-p.amount)}
+  const side=k=>Object.entries(net).filter(x=>x[1]*k>0).map(([p,v])=>({p,v:v*k})).sort((a,b)=>b.v-a.v||a.p.localeCompare(b.p));
+  const owe=side(-1),get=side(1),out=[];
+  for(let i=0,j=0;i<owe.length&&j<get.length;){
+    const amount=Math.min(owe[i].v,get[j].v);
+    out.push({from:owe[i].p,to:get[j].p,amount});
+    owe[i].v-=amount;get[j].v-=amount;
+    if(!owe[i].v)i++;
+    if(!get[j].v)j++;
+  }
+  return out;
+}
 const views={
   mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(allLists().filter(isMine).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
   others:()=>{
@@ -212,23 +239,17 @@ const views={
     return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,false)).join('')||'<p>Aucune idée pour le moment.</p>'}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
   },
   budget:()=>myEvents().map(e=>{
-    const net={},lines=[];
+    const lines=[];
     const gifts=db.items.map(it=>{const l=db.lists.find(x=>x.id===it.list);return it.gift&&l&&!isDest(l)&&{label:'🎁 '+it.title,g:it.gift}}).filter(Boolean);
     for(const {label,g,id} of [...gifts,...db.expenses.map(x=>({label:'🧾 '+x.label,g:x,id:x.id}))]){
       if(!g.price||g.event!==e.id)continue;
       const sh=sharesOf(g);
-      g.parts.forEach((p,i)=>{
-        if(p===g.by)return;
-        if(p===me())net[g.by]=(net[g.by]||0)-sh[i];
-        if(g.by===me())net[p]=(net[p]||0)+sh[i];
-      });
       if(canEdit(g))lines.push(`<li>${esc(label)} : ${eur(g.price)} avancés par ${esc(g.by)}, répartis : ${g.parts.map((p,i)=>esc(p)+' '+eur(sh[i])).join(', ')}${id?`<div>${btn('expense',id,'✏️ Modifier')} ${btn('dropExpense',id,'🗑️ Supprimer')}</div>`:''}</li>`);
     }
-    for(const p of db.payments.filter(p=>p.event===e.id)){
-      if(p.from===me())net[p.to]=(net[p.to]||0)+p.amount;
-      if(p.to===me())net[p.from]=(net[p.from]||0)-p.amount;
-    }
-    const due=Object.entries(net).filter(([,v])=>v).map(([p,v])=>`<div class="item ${v<0?'p1':'p2'}">${v<0?`Vous devez <b>${eur(-v)}</b> à ${esc(p)}`:`${esc(p)} vous doit <b>${eur(v)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(p)}" data-v="${v}">Marquer remboursé</button></div>`).join('');
+    const due=transfers(db,e.id).filter(t=>t.from===me()||t.to===me()).map(t=>{
+      const pays=t.from===me(),other=pays?t.to:t.from;
+      return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(other)}`:`${esc(other)} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
+    }).join('');
     return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<ul>${lines.join('')}</ul>`;
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
@@ -295,7 +316,7 @@ const actions={
   async config(){
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button></p>');
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg=v;store();
@@ -322,6 +343,16 @@ const actions={
     mutate(d=>{addPeople(d,names);d.family[me()]=names});
   },
   strike:id=>mutate(d=>{const i=itemOf(d,id);i.struck=!i.struck}),
+  async weights(){
+    $('dialog').close();
+    await new Promise(r=>setTimeout(r,50));
+    const people=[...db.people];
+    const v=await ask('Nombre de parts par personne',people.map((p,i)=>['w'+i,esc(p),'text',weight(p)]));
+    if(!v)return;
+    const n=people.map((p,i)=>num(v['w'+i]));
+    if(n.some(x=>!(x>0)))return say('Chaque nombre de parts doit être supérieur à 0.');
+    mutate(d=>people.forEach((p,i)=>d.weights[p]=n[i]));
+  },
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
@@ -368,7 +399,11 @@ const actions={
     const other=b.dataset.p,net=+b.dataset.v;
     if(!await ask(`Confirmer le remboursement de ${eur(Math.abs(net))} ?`,[]))return;
     const pid=uid();
-    mutate(d=>d.payments.push({id:pid,event,from:net<0?me():other,to:net<0?other:me(),amount:Math.abs(net)}));
+    const from=net<0?me():other,to=net<0?other:me(),amount=Math.abs(net);
+    mutate(d=>{
+      if(!transfers(d,event).some(t=>t.from===from&&t.to===to&&t.amount===amount))throw Error('Les comptes ont changé, vérifiez le nouveau montant.');
+      d.payments.push({id:pid,event,from,to,amount});
+    });
   }
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!busy)actions[b.dataset.a](b.dataset.id,b)});
