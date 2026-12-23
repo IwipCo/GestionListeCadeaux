@@ -38,9 +38,6 @@ small{opacity:.75}a{color:var(--main)}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(92vw,26rem)}
 dialog label{display:block;margin:.6rem 0}
 input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:.4rem}
-:root[data-c=sapin]{--main:#0f5c4d;--ribbon:#c2185b}:root[data-c=bleu]{--main:#1d4e9e;--ribbon:#b45309}:root[data-c=violet]{--main:#6b2fa0;--ribbon:#b8246b}:root[data-c=rouge]{--main:#a51d2d;--ribbon:#1b7a4b}:root[data-c=orange]{--main:#a34700;--ribbon:#0369a1}:root[data-c=rose]{--main:#a8256b;--ribbon:#6d3fc0}
-:root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#fff);--line:color-mix(in srgb,var(--main) 25%,#fff)}
-@media(prefers-color-scheme:dark){:root[data-c=sapin]{--main:#62c7b1;--ribbon:#ff6fa5}:root[data-c=bleu]{--main:#8ab4ff;--ribbon:#fbbf24}:root[data-c=violet]{--main:#c9a0ff;--ribbon:#ff7eb6}:root[data-c=rouge]{--main:#ff8a8a;--ribbon:#5fd39a}:root[data-c=orange]{--main:#ffa657;--ribbon:#6cc6f5}:root[data-c=rose]{--main:#ff94c8;--ribbon:#b79cff}:root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#101212);--card:color-mix(in srgb,var(--main) 14%,#181b1b);--line:color-mix(in srgb,var(--main) 30%,#181b1b)}}
 h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 .badge{display:inline-block;border-radius:99px;padding:0 .6rem;font-size:.8rem;font-weight:700;border:1px solid currentColor;margin-bottom:.3rem}
 .free{background:#1b7a4b;border-color:#1b7a4b;color:#fff}.taken{border-style:dashed;border-left-style:solid;background:transparent}
@@ -52,8 +49,8 @@ h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 .tags{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.3rem}
 .tag{border:1px solid var(--main);border-radius:99px;padding:0 .6rem;font-size:.85rem}
 .tag.payer{border-color:var(--ribbon);color:var(--ribbon);font-weight:700}
-:root[data-c][data-bg=gris]{--bg:#e4e5e8;--line:#cbccd0}:root[data-c][data-bg=sable]{--bg:#f3ecde;--line:#cbccd0}:root[data-c][data-bg=neutre]{--bg:#fafafa;--line:#cbccd0}
-@media(prefers-color-scheme:dark){:root[data-c][data-bg=gris]{--bg:#26272b;--card:#323338;--line:#4a4b52}:root[data-c][data-bg=sable]{--bg:#25211a;--card:#323338;--line:#4a4b52}:root[data-c][data-bg=neutre]{--bg:#000;--card:#323338;--line:#4a4b52}}
+.swatch{width:2.4rem;height:2.4rem;padding:0;border:2px solid #888}
+dialog input[type=color]{width:3.5rem;height:2.4rem;padding:0;display:inline-block}
 </style>
 </head>
 <body>
@@ -67,12 +64,27 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:c%100?2:0,maximumFractionDigits:2});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},colors:{},backgrounds:{}});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},themes:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false;
 const filters={by:'',part:''};
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
-const paint=()=>{const d=document.documentElement.dataset;d.c=db.colors?.[me()]||cfg.color||'sapin';d.bg=db.backgrounds?.[me()]||cfg.bg||'teinte'};
+const theme=()=>db.themes?.[me()]||cfg.theme||{};
+const lum=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+const paint=()=>{
+  const t=theme(),st=document.documentElement.style;
+  const bg=t.bg||(t.ink?(lum(t.ink)<.18?'#f4f4f4':'#18191b'):'');
+  const ink=t.ink||(bg?(lum(bg)>.18?'#17202a':'#f2f2f2'):'');
+  const vars={'--bg':bg,'--ink':ink,'--card':bg&&`color-mix(in srgb,${ink} 6%,${bg})`,'--main':t.deco,'--line':t.deco};
+  for(const [k,v] of Object.entries(vars))v?st.setProperty(k,v):st.removeProperty(k);
+  st.colorScheme=bg?(lum(bg)>.18?'light':'dark'):'';
+};
+function setTheme(k,v){
+  const t={...theme(),[k]:v};
+  cfg.theme=db.themes[me()]=t;store();paint();
+  mutate(d=>d.themes[me()]=t);
+}
+const picker=(k,label,colors)=>`<p>${label}</p><div class="row"><button type="button" data-a="theme" data-id="${k}:">Auto</button>${[['#ffffff','Blanc'],['#8a8d93','Gris'],['#000000','Noir'],...colors].map(([c,n])=>`<button type="button" class="swatch" data-a="theme" data-id="${k}:${c}" style="background:${c}" title="${n}" aria-label="${label} : ${n}"></button>`).join('')}<input type="color" data-t="${k}" value="${theme()[k]||'#888888'}" aria-label="${label} : autre couleur"></div>`;
 const store=()=>{try{localStorage.setItem('cadeaux',JSON.stringify(cfg))}catch(e){}};
 const ready=()=>cfg.token&&cfg.name;
 const num=t=>parseFloat(String(t).replace(',','.'));
@@ -367,8 +379,7 @@ const actions={
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
     if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p>Ma couleur</p><div class="row"><button type="button" data-a="color" data-id="sapin" style="background:#0f5c4d;color:#fff">Sapin</button><button type="button" data-a="color" data-id="bleu" style="background:#1d4e9e;color:#fff">Bleu</button><button type="button" data-a="color" data-id="violet" style="background:#6b2fa0;color:#fff">Violet</button><button type="button" data-a="color" data-id="rouge" style="background:#a51d2d;color:#fff">Rouge</button><button type="button" data-a="color" data-id="orange" style="background:#a34700;color:#fff">Orange</button><button type="button" data-a="color" data-id="rose" style="background:#a8256b;color:#fff">Rose</button></div>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p>Mon fond</p><div class="row"><button type="button" data-a="bg" data-id="teinte">Assorti</button><button type="button" data-a="bg" data-id="gris">Gris</button><button type="button" data-a="bg" data-id="sable">Sable</button><button type="button" data-a="bg" data-id="neutre">Blanc / noir</button></div>');
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']]));
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg={...cfg,...v};store();
@@ -405,15 +416,7 @@ const actions={
     if(n.some(x=>!(x>0)))return say('Chaque nombre de parts doit être supérieur à 0.');
     mutate(d=>people.forEach((p,i)=>d.weights[p]=n[i]));
   },
-  color(c){
-    cfg.color=c;store();db.colors[me()]=c;paint();
-    mutate(d=>d.colors[me()]=c);
-  },
-  onlyFree:()=>{onlyFree=!onlyFree;render()},
-  bg(k){
-    cfg.bg=k;store();db.backgrounds[me()]=k;paint();
-    mutate(d=>d.backgrounds[me()]=k);
-  },
+  theme(id){const [k,v]=id.split(':');setTheme(k,v)},
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
@@ -497,7 +500,7 @@ document.addEventListener('input',e=>{
   const i=e.target;
   if(i.matches('[data-multi]')&&i.value&&!i.nextElementSibling){const n=i.cloneNode();n.value='';n.removeAttribute('value');i.after(n)}
 });
-document.addEventListener('change',e=>{const k=e.target.dataset.f;if(k){filters[k]=e.target.value;render()}});
+document.addEventListener('change',e=>{if(e.target.dataset.t)return setTheme(e.target.dataset.t,e.target.value);const k=e.target.dataset.f;if(k){filters[k]=e.target.value;render()}});
 ready()?refresh():actions.config();
 </script>
 </body>
