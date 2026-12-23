@@ -38,6 +38,10 @@ small{opacity:.75}a{color:var(--main)}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(92vw,26rem)}
 dialog label{display:block;margin:.6rem 0}
 input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:.4rem}
+:root[data-c=sapin]{--main:#0f5c4d;--ribbon:#c2185b}:root[data-c=bleu]{--main:#1d4e9e;--ribbon:#b45309}:root[data-c=violet]{--main:#6b2fa0;--ribbon:#b8246b}:root[data-c=rouge]{--main:#a51d2d;--ribbon:#1b7a4b}:root[data-c=orange]{--main:#a34700;--ribbon:#0369a1}:root[data-c=rose]{--main:#a8256b;--ribbon:#6d3fc0}
+:root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#fff);--line:color-mix(in srgb,var(--main) 25%,#fff)}
+@media(prefers-color-scheme:dark){:root[data-c=sapin]{--main:#62c7b1;--ribbon:#ff6fa5}:root[data-c=bleu]{--main:#8ab4ff;--ribbon:#fbbf24}:root[data-c=violet]{--main:#c9a0ff;--ribbon:#ff7eb6}:root[data-c=rouge]{--main:#ff8a8a;--ribbon:#5fd39a}:root[data-c=orange]{--main:#ffa657;--ribbon:#6cc6f5}:root[data-c=rose]{--main:#ff94c8;--ribbon:#b79cff}:root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#101212);--card:color-mix(in srgb,var(--main) 14%,#181b1b);--line:color-mix(in srgb,var(--main) 30%,#181b1b)}}
+h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 </style>
 </head>
 <body>
@@ -51,10 +55,11 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{}});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},colors:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='';
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
+const paint=()=>document.documentElement.dataset.c=db.colors?.[me()]||cfg.color||'sapin';
 const store=()=>{try{localStorage.setItem('cadeaux',JSON.stringify(cfg))}catch(e){}};
 const ready=()=>cfg.token&&cfg.name;
 const num=t=>parseFloat(String(t).replace(',','.'));
@@ -254,6 +259,7 @@ const views={
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
 function render(){
+  paint();
   $('nav').innerHTML=[['mine','📝 Mes listes'],['others','🎁 Voir toutes les listes'],['events','📅 Événements'],['budget','💶 Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
   $('main').innerHTML=`<small>Connecté : ${esc(me())}</small>`+views[tab]();
   flipped='';
@@ -317,9 +323,10 @@ const actions={
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
     if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p>Ma couleur</p><div class="row"><button type="button" data-a="color" data-id="sapin" style="background:#0f5c4d;color:#fff">Sapin</button><button type="button" data-a="color" data-id="bleu" style="background:#1d4e9e;color:#fff">Bleu</button><button type="button" data-a="color" data-id="violet" style="background:#6b2fa0;color:#fff">Violet</button><button type="button" data-a="color" data-id="rouge" style="background:#a51d2d;color:#fff">Rouge</button><button type="button" data-a="color" data-id="orange" style="background:#a34700;color:#fff">Orange</button><button type="button" data-a="color" data-id="rose" style="background:#a8256b;color:#fff">Rose</button></div>');
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
-    cfg=v;store();
+    cfg={...cfg,...v};store();
     refresh();
   },
   async list(id){
@@ -352,6 +359,10 @@ const actions={
     const n=people.map((p,i)=>num(v['w'+i]));
     if(n.some(x=>!(x>0)))return say('Chaque nombre de parts doit être supérieur à 0.');
     mutate(d=>people.forEach((p,i)=>d.weights[p]=n[i]));
+  },
+  color(c){
+    cfg.color=c;store();db.colors[me()]=c;paint();
+    mutate(d=>d.colors[me()]=c);
   },
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
@@ -430,6 +441,7 @@ document.addEventListener('pointerdown',e=>{
   document.addEventListener('pointermove',move);
   ['pointerup','pointercancel'].forEach(t=>document.addEventListener(t,end));
 });
+paint();
 ready()?refresh():actions.config();
 </script>
 </body>
