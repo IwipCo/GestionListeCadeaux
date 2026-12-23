@@ -10,7 +10,7 @@
 :root{color-scheme:light dark;--bg:#eef3f1;--card:#fff;--ink:#17302b;--main:#0f5c4d;--ribbon:#c2185b;--line:#cbdad5}
 @media(prefers-color-scheme:dark){:root{--bg:#10201c;--card:#182d28;--ink:#e6f0ed;--main:#62c7b1;--ribbon:#ff6fa5;--line:#2f4b44}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:40rem;padding:1rem;font:16px/1.45 "Trebuchet MS",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+body{margin:0 auto;max-width:none;padding:1rem;font:16px/1.45 "Trebuchet MS",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 h1{font:700 1.6rem Georgia,serif;color:var(--main);margin:0}
 h2{font:700 1.2rem Georgia,serif;margin:1.5rem 0 .5rem}
 header,nav,.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
@@ -42,6 +42,16 @@ input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:
 :root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#fff);--line:color-mix(in srgb,var(--main) 25%,#fff)}
 @media(prefers-color-scheme:dark){:root[data-c=sapin]{--main:#62c7b1;--ribbon:#ff6fa5}:root[data-c=bleu]{--main:#8ab4ff;--ribbon:#fbbf24}:root[data-c=violet]{--main:#c9a0ff;--ribbon:#ff7eb6}:root[data-c=rouge]{--main:#ff8a8a;--ribbon:#5fd39a}:root[data-c=orange]{--main:#ffa657;--ribbon:#6cc6f5}:root[data-c=rose]{--main:#ff94c8;--ribbon:#b79cff}:root[data-c]{--bg:color-mix(in srgb,var(--main) 8%,#101212);--card:color-mix(in srgb,var(--main) 14%,#181b1b);--line:color-mix(in srgb,var(--main) 30%,#181b1b)}}
 h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
+.badge{display:inline-block;border-radius:99px;padding:0 .6rem;font-size:.8rem;font-weight:700;border:1px solid currentColor;margin-bottom:.3rem}
+.free{background:#1b7a4b;border-color:#1b7a4b;color:#fff}.taken{border-style:dashed;border-left-style:solid;background:transparent}
+.eye summary{list-style:none;cursor:pointer;display:inline-block}.eye summary::-webkit-details-marker{display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(18rem,100%),1fr));gap:.6rem;margin:.6rem 0}
+.grid>.item{margin:0;min-width:0}.grid>p{grid-column:1/-1}
+.line{display:flex;gap:.3rem;align-items:center}.line>span{flex:1;min-width:0}
+.line button{border:0;padding:.3rem .4rem}
+.tags{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.3rem}
+.tag{border:1px solid var(--main);border-radius:99px;padding:0 .6rem;font-size:.85rem}
+.tag.payer{background:var(--ribbon);border-color:var(--ribbon);color:var(--bg);font-weight:700}
 </style>
 </head>
 <body>
@@ -56,7 +66,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},colors:{}});
-let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='';
+let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false;
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
 const paint=()=>document.documentElement.dataset.c=db.colors?.[me()]||cfg.color||'sapin';
@@ -188,6 +198,20 @@ const btn=(a,id,t)=>`<button data-a="${a}" data-id="${id||''}">${t}</button>`;
 const link=u=>/^https?:\/\//i.test(u)?u:'';
 const linksOf=it=>it.links||(it.link?[it.link]:[]);
 const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return'Voir un exemple'}};
+const isFree=i=>!i.gift&&!i.struck&&!i.deleted;
+const badge=(i,l)=>isDest(l)?'':i.gift?`<span class="badge">${i.gift.price?'🎁 Acheté':'⏳ Réservé'}</span> `:isFree(i)?'<span class="badge free">Disponible</span> ':'';
+const hidden=(i,l)=>{
+  if(isDest(l)||l.dest.includes(i.by)||i.accepted||i.share)return'';
+  const t=esc('Non visible par '+l.dest.join(' et '));
+  return`<details class="eye"><summary title="${t}" aria-label="${t}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></summary><small>${t}</small></details>`;
+};
+/* Contenu d’une liste, avec compteur et filtre (masqués au destinataire) */
+function body(l,sort){
+  const all=itemsOf(l),filter=onlyFree&&!isDest(l);
+  const bar=isDest(l)?'':`<p class="row"><small>${all.filter(isFree).length} disponible(s) sur ${all.length}</small><button data-a="onlyFree" aria-pressed="${onlyFree}">${onlyFree?'Tout voir':'Voir les disponibles'}</button></p>`;
+  const html=all.map((i,k)=>filter&&!isFree(i)?'':itemHtml(i,l,k+1,sort&&!filter)).join('');
+  return`${bar}<div class="grid">${html||`<p>${all.length?'Plus rien de disponible.':'Aucune idée pour le moment.'}</p>`}</div>`;
+}
 function itemHtml(it,l,rank,sort){
   const g=it.gift,mine=g&&canEdit(g),ev=g&&myEvents().find(e=>e.id===g.event);
   let status='',actions='';
@@ -203,7 +227,7 @@ function itemHtml(it,l,rank,sort){
   }
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
-  return`<div class="item ${rank===1?'p1':'p2'}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
+  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
   ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
 }
@@ -211,7 +235,7 @@ const rankOf=i=>i.order??i.prio*1000;
 const itemsOf=l=>db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>rankOf(a)-rankOf(b));
 const isMine=l=>l.owner===me()||isDest(l);
 const who=l=>`<small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>`;
-const listHtml=l=>`<section class="list"><h2>${esc(title(l))}</h2>${picture(l,'cover')}${who(l)}<div>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,isMine(l))).join('')}</div><p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'🗑️ Supprimer la liste'):''}</p></section>`;
+const listHtml=l=>`<section class="list"><h2>${esc(title(l))}</h2>${picture(l,'cover')}${who(l)}${body(l,isMine(l))}<p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'🗑️ Supprimer la liste'):''}</p></section>`;
 const allLists=()=>db.lists.filter(l=>!l.deleted);
 function transfers(d,ev){
   const net={},add=(p,v)=>net[p]=(net[p]||0)+v;
@@ -241,9 +265,9 @@ const views={
   },
   events:()=>{
     const e=myEvents().find(x=>x.id===eventId);
-    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+([...myEvents()].sort((a,b)=>!!a.closed-!!b.closed).map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">${x.closed?'🔒':'📅'} <b>${esc(x.name)}</b>${x.closed?' (clos)':''} <small>${esc(x.date)}</small><br><small>${esc(x.members.join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>');
+    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+'<div class="grid">'+([...myEvents()].sort((a,b)=>!!a.closed-!!b.closed).map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">${x.closed?'🔒':'📅'} <b>${esc(x.name)}</b>${x.closed?' (clos)':''} <small>${esc(x.date)}</small><br><small>${esc(x.members.join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>')+'</div>';
     const shown=allLists().filter(l=>!isDest(l)&&[l.owner,...l.dest].some(p=>e.members.includes(p)));
-    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,false)).join('')||'<p>Aucune idée pour le moment.</p>'}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
+    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${body(l,false)}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
   },
   budget:()=>myEvents().map(e=>{
     const lines=[];
@@ -251,13 +275,19 @@ const views={
     for(const {label,g,id} of [...gifts,...db.expenses.map(x=>({label:'🧾 '+x.label,g:x,id:x.id}))]){
       if(!g.price||g.event!==e.id)continue;
       const sh=sharesOf(g);
-      if(canEdit(g))lines.push(`<li>${esc(label)} : ${eur(g.price)} avancés par ${esc(g.by)}, répartis : ${g.parts.map((p,i)=>esc(p)+' '+eur(sh[i])).join(', ')}${id?`<div>${btn('expense',id,'✏️ Modifier')} ${btn('dropExpense',id,'🗑️ Supprimer')}</div>`:''}</li>`);
+      if(!canEdit(g))continue;
+      const tags=[...new Set([g.by,...g.parts])].map(p=>{
+        const k=g.parts.indexOf(p),payer=p===g.by;
+        return`<span class="tag ${payer?'payer':''}" ${payer?'title="A payé"':''}>${payer?'💳 ':''}${esc(p)}${k<0?'':' '+eur(sh[k])}</span>`;
+      }).join('');
+      const icon=(a,i,t)=>`<button data-a="${a}" data-id="${id}" title="${t}" aria-label="${t}">${i}</button>`;
+      lines.push(`<div class="item"><div class="line"><span><b>${esc(label)}</b> ${eur(g.price)}</span>${id?icon('expense','✏️','Modifier')+icon('dropExpense','🗑️','Supprimer'):''}</div><div class="tags">${tags}</div></div>`);
     }
     const due=transfers(db,e.id).filter(t=>t.from===me()||t.to===me()).map(t=>{
       const pays=t.from===me(),other=pays?t.to:t.from;
       return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(other)}`:`${esc(other)} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
     }).join('');
-    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<ul>${lines.join('')}</ul>`;
+    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<div class="grid">${lines.join('')}</div>`;
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
 function render(){
@@ -366,6 +396,7 @@ const actions={
     cfg.color=c;store();db.colors[me()]=c;paint();
     mutate(d=>d.colors[me()]=c);
   },
+  onlyFree:()=>{onlyFree=!onlyFree;render()},
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
