@@ -40,7 +40,7 @@ dialog label{display:block;margin:.6rem 0}
 input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:.4rem}
 h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 .badge{display:inline-block;border-radius:99px;padding:0 .6rem;font-size:.8rem;font-weight:700;border:1px solid currentColor;margin-bottom:.3rem}
-.free{background:#1b7a4b;border-color:#1b7a4b;color:#fff}.taken{border-style:dashed;border-left-style:solid;background:transparent}
+.free{background:var(--ribbon);border-color:var(--ribbon);color:var(--bg)}.taken{border-style:dashed;border-left-style:solid;background:transparent}
 .eye summary{list-style:none;cursor:pointer;display:inline-block}.eye summary::-webkit-details-marker{display:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(18rem,100%),1fr));gap:.6rem;margin:.6rem 0}
 .grid>.item{margin:0;min-width:0}.grid>p{grid-column:1/-1}
@@ -75,7 +75,7 @@ const paint=()=>{
   const t=theme(),st=document.documentElement.style;
   const bg=t.bg||(t.ink?(lum(t.ink)<.18?'#f4f4f4':'#18191b'):'');
   const ink=t.ink||(bg?(lum(bg)>.18?'#17202a':'#f2f2f2'):'');
-  const vars={'--bg':bg,'--ink':ink,'--card':bg&&`color-mix(in srgb,${ink} 6%,${bg})`,'--main':t.deco,'--line':t.deco};
+  const vars={'--bg':bg,'--ink':ink,'--card':bg&&`color-mix(in srgb,${ink} 6%,${bg})`,'--main':t.deco,'--ribbon':t.accent,'--line':t.deco};
   for(const [k,v] of Object.entries(vars))v?st.setProperty(k,v):st.removeProperty(k);
   st.colorScheme=bg?(lum(bg)>.18?'light':'dark'):'';
 };
@@ -379,7 +379,7 @@ const actions={
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
     if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']]));
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg={...cfg,...v};store();
