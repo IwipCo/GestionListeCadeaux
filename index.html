@@ -20,6 +20,14 @@ nav button{border:0;border-radius:0}
 nav .on{border-bottom:3px solid var(--ribbon);font-weight:700}
 .item{background:var(--card);border-left:6px solid var(--line);padding:.7rem;margin:.5rem 0;overflow-wrap:anywhere}
 .p1{border-color:var(--ribbon)}.p2{border-color:var(--main)}
+.grip{float:right;touch-action:none;cursor:grab;font-size:1.5rem;padding:0 .5rem;user-select:none;-webkit-user-select:none}
+.drag{outline:2px dashed var(--ribbon)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.8rem}
+.cards .gift{aspect-ratio:3/4;background:linear-gradient(90deg,transparent 44%,var(--ribbon) 44% 56%,transparent 56%) var(--card);border:2px solid var(--main);color:var(--ink);display:flex;flex-direction:column;justify-content:flex-end;padding:0;overflow:hidden}
+.gift span{background:var(--card);width:100%;padding:.5rem}
+.open{grid-column:1/-1}.flip{animation:flip .4s}
+@keyframes flip{from{transform:rotateY(90deg)}}
+@media(prefers-reduced-motion:reduce){.flip{animation:none}}
 .item img{max-width:100%;max-height:10rem;display:block}
 small{opacity:.75}a{color:var(--main)}
 #msg{color:var(--ribbon);font-weight:700}
@@ -40,9 +48,19 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 const empty=()=>({people:[],lists:[],items:[],events:[],payments:[]});
-let cfg={},db=empty(),tab='lists',busy=false;
+let cfg={},db=empty(),tab='mine',busy=false,flipped='';
+const opened=new Set();
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
+const store=()=>{try{localStorage.setItem('cadeaux',JSON.stringify(cfg))}catch(e){}};
+const ready=()=>cfg.token&&cfg.name;
+const num=t=>parseFloat(String(t).replace(',','.'));
+/* Lien d’invitation : les réglages voyagent après le # (jamais envoyé au serveur) */
+if(location.hash.startsWith('#invite=')){
+  try{cfg={...cfg,...JSON.parse(decodeURIComponent(atob(location.hash.slice(8))))};store()}catch(e){}
+  history.replaceState(null,'',location.pathname);
+}
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#invite='))location.reload()});
 const say=t=>$('#msg').textContent=t||'';
 
 /* GitHub */
@@ -107,7 +125,7 @@ const visible=(it,l)=>isDest(l)?!it.deleted&&l.dest.includes(it.by):!it.deleted|
 /* Affichage */
 const btn=(a,id,t)=>`<button data-a="${a}" data-id="${id||''}">${t}</button>`;
 const link=u=>/^https?:\/\//i.test(u)?u:'';
-function itemHtml(it,l){
+function itemHtml(it,l,rank,sort){
   const g=it.gift,mine=g&&g.by===me(),ev=g&&myEvents().find(e=>e.id===g.event);
   let status='',actions='';
   if(!isDest(l)){
@@ -118,16 +136,23 @@ function itemHtml(it,l){
     }
   }
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
-  return`<div class="item p${it.prio}"><b>${esc(it.title)}</b> <small>${['','Très envie','Envie','Si possible'][it.prio]||''}${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
+  return`<div class="item ${rank===1?'p1':'p2'}" data-item="${it.id}">${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
+  ${it.budget?`<div>Prix estimé / max : ${eur(Math.round(it.budget*100))}</div>`:''}
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
   ${link(it.link)?`<div><a href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Voir un exemple</a></div>`:''}${status}<div class="row">${actions}</div></div>`;
 }
+const rankOf=i=>i.order??i.prio*1000;
+const itemsOf=l=>db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>rankOf(a)-rankOf(b));
+const isMine=l=>l.owner===me()||isDest(l);
+const who=l=>`<small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>`;
+const listHtml=l=>`<h2>${esc(l.name)}</h2>${who(l)}<div>${itemsOf(l).map((i,k)=>itemHtml(i,l,k+1,isMine(l))).join('')}</div><p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'Supprimer la liste'):''}</p>`;
+const lists=mine=>db.lists.filter(l=>!l.deleted&&isMine(l)===mine);
 const views={
-  lists:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(db.lists.map(l=>{
-    const items=db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>a.prio-b.prio);
-    return`<h2>${esc(l.name)}</h2><small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>${items.map(i=>itemHtml(i,l)).join('')}<p class="row">${btn('add',l.id,isDest(l)||l.owner===me()?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste'):''}</p>`;
-  }).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
-  events:()=>`<p>${btn('event','','Nouvel événement')}</p>`+(myEvents().map(e=>`<div class="item"><b>${esc(e.name)}</b> <small>${esc(e.date)}</small><p>${esc(e.members.join(', '))}</p>${e.creator===me()?btn('event',e.id,'Modifier'):''}</div>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>'),
+  mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(lists(true).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
+  others:()=>`<div class="cards">`+lists(false).map(l=>opened.has(l.id)
+    ?`<section class="open ${flipped===l.id?'flip':''}">${btn('flip',l.id,'Retourner la carte')}${listHtml(l)}</section>`
+    :`<button class="gift" data-a="flip" data-id="${l.id}"><span><b>${esc(l.name)}</b><br><small>${esc(l.dest.join(', '))}, ${itemsOf(l).length} idée(s)</small></span></button>`).join('')+'</div>'+(lists(false).length?'':'<p>Personne d’autre n’a encore de liste.</p>'),
+  events:()=>`<p>${btn('event','','Nouvel événement')}</p>`+(myEvents().map(e=>`<div class="item"><b>${esc(e.name)}</b> <small>${esc(e.date)}</small><p>${esc(e.members.join(', '))}</p>${e.creator===me()?btn('event',e.id,'Modifier')+btn('dropEvent',e.id,'Supprimer'):''}</div>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>'),
   budget:()=>myEvents().map(e=>{
     const net={},lines=[];
     for(const it of db.items){
@@ -150,24 +175,40 @@ const views={
   }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
 };
 function render(){
-  $('nav').innerHTML=[['lists','Listes'],['events','Événements'],['budget','Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
+  $('nav').innerHTML=[['mine','Mes listes'],['others','Voir les autres listes'],['events','Événements'],['budget','Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
   $('main').innerHTML=`<small>Connecté : ${esc(me())}</small>`+views[tab]();
+  flipped='';
 }
 
 /* Actions */
 const itemOf=(d,id)=>{const i=d.items.find(x=>x.id===id);if(!i)throw Error('Ce cadeau n’existe plus.');return i};
 const mineOnly=i=>{if(i.gift?.by!==me())throw Error('La réservation a changé, actualisez.')};
 async function itemForm(it){
-  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['prio','Priorité','select',it.prio||2,[[1,'Très envie'],[2,'Envie'],[3,'Si possible']]],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||'']]);
-  return v&&v.title?{...v,prio:+v.prio}:null;
+  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['budget','Prix estimé / max (€)','text',it.budget||''],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||'']]);
+  return v&&v.title?{...v,budget:num(v.budget)>0?num(v.budget):0}:null;
 }
 const actions={
   tab:id=>{tab=id;render()},
-  refresh:()=>cfg.token?refresh():actions.config(),
+  refresh:()=>ready()?refresh():actions.config(),
+  flip:id=>{if(!opened.delete(id)){opened.add(id);flipped=id}render()},
+  async invite(id,b){
+    const {owner,repo,path,token}=cfg;
+    const url=location.origin+location.pathname+'#invite='+btoa(encodeURIComponent(JSON.stringify({owner,repo,path,token})));
+    try{await navigator.clipboard.writeText(url);b.textContent='Lien copié'}catch(e){prompt('Copiez ce lien :',url)}
+  },
+  async dropList(id){
+    if(await ask('Supprimer cette liste et ses idées ?',[]))mutate(d=>{const l=d.lists.find(x=>x.id===id);if(l)l.deleted=true});
+  },
+  async dropEvent(id){
+    if(!await ask('Supprimer cet événement ? Ses réservations et ses comptes seront effacés.',[]))return;
+    mutate(d=>{d.events=d.events.filter(e=>e.id!==id);d.payments=d.payments.filter(p=>p.event!==id);d.items.forEach(i=>{if(i.gift?.event===id)delete i.gift})});
+  },
   async config(){
-    const v=await ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
+    const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
+    if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
+    const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
-    cfg=v;try{localStorage.setItem('cadeaux',JSON.stringify(v))}catch(e){}
+    cfg=v;store();
     refresh();
   },
   async list(id){
@@ -181,7 +222,7 @@ const actions={
   },
   async add(list){
     const v=await itemForm({});
-    if(v)mutate(d=>d.items.push({id:uid(),list,by:me(),...v}));
+    if(v)mutate(d=>d.items.push({id:uid(),list,by:me(),order:Date.now(),...v}));
   },
   async edit(id){
     const v=await itemForm(itemOf(db,id));
@@ -223,8 +264,30 @@ const actions={
   }
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!busy)actions[b.dataset.a](b.dataset.id,b)});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cfg.token&&!busy&&!$('dialog').open)refresh()});
-cfg.token?refresh():actions.config();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready()&&!busy&&!$('dialog').open)refresh()});
+/* Glisser-déposer (souris et tactile) : on déplace les voisins autour de la carte tenue */
+document.addEventListener('pointerdown',e=>{
+  if(!e.target.matches('.grip')||busy)return;
+  e.preventDefault();
+  const el=e.target.closest('.item'),box=el.parentNode;
+  el.classList.add('drag');
+  const move=m=>{
+    if(m.clientY<60)scrollBy(0,-12);else if(m.clientY>innerHeight-60)scrollBy(0,12);
+    const o=document.elementFromPoint(m.clientX,m.clientY)?.closest('.item');
+    if(!o||o===el||o.parentNode!==box)return;
+    while(el.compareDocumentPosition(o)&4)box.insertBefore(el.nextElementSibling,el);
+    while(el.compareDocumentPosition(o)&2)box.insertBefore(el.previousElementSibling,el.nextSibling);
+  };
+  const end=()=>{
+    ['pointerup','pointercancel'].forEach(t=>document.removeEventListener(t,end));
+    document.removeEventListener('pointermove',move);
+    const ids=[...box.children].map(c=>c.dataset.item);
+    mutate(d=>ids.forEach((id,k)=>{const i=d.items.find(x=>x.id===id);if(i)i.order=k}));
+  };
+  document.addEventListener('pointermove',move);
+  ['pointerup','pointercancel'].forEach(t=>document.addEventListener(t,end));
+});
+ready()?refresh():actions.config();
 </script>
 </body>
 </html>
