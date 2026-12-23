@@ -51,7 +51,9 @@ h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 .line button{border:0;padding:.3rem .4rem}
 .tags{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.3rem}
 .tag{border:1px solid var(--main);border-radius:99px;padding:0 .6rem;font-size:.85rem}
-.tag.payer{background:var(--ribbon);border-color:var(--ribbon);color:var(--bg);font-weight:700}
+.tag.payer{border-color:var(--ribbon);color:var(--ribbon);font-weight:700}
+:root[data-c][data-bg=gris]{--bg:#e4e5e8;--line:#cbccd0}:root[data-c][data-bg=sable]{--bg:#f3ecde;--line:#cbccd0}:root[data-c][data-bg=neutre]{--bg:#fafafa;--line:#cbccd0}
+@media(prefers-color-scheme:dark){:root[data-c][data-bg=gris]{--bg:#26272b;--card:#323338;--line:#4a4b52}:root[data-c][data-bg=sable]{--bg:#25211a;--card:#323338;--line:#4a4b52}:root[data-c][data-bg=neutre]{--bg:#000;--card:#323338;--line:#4a4b52}}
 </style>
 </head>
 <body>
@@ -64,12 +66,13 @@ h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},colors:{}});
+const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:c%100?2:0,maximumFractionDigits:2});
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},colors:{},backgrounds:{}});
 let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false;
+const filters={by:'',part:''};
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
-const paint=()=>document.documentElement.dataset.c=db.colors?.[me()]||cfg.color||'sapin';
+const paint=()=>{const d=document.documentElement.dataset;d.c=db.colors?.[me()]||cfg.color||'sapin';d.bg=db.backgrounds?.[me()]||cfg.bg||'teinte'};
 const store=()=>{try{localStorage.setItem('cadeaux',JSON.stringify(cfg))}catch(e){}};
 const ready=()=>cfg.token&&cfg.name;
 const num=t=>parseFloat(String(t).replace(',','.'));
@@ -269,13 +272,20 @@ const views={
     const shown=allLists().filter(l=>!isDest(l)&&[l.owner,...l.dest].some(p=>e.members.includes(p)));
     return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${body(l,false)}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
   },
-  budget:()=>myEvents().map(e=>{
+  budget:()=>{
+    const names={by:new Set([filters.by]),part:new Set([filters.part])};
+    const select=(k,label)=>`<label>${label}<select data-f="${k}"><option value="">Tout le monde</option>${[...names[k]].filter(Boolean).sort((a,b)=>a.localeCompare(b)).map(n=>`<option ${n===filters[k]?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
+    const sections=myEvents().map(e=>{
+    let total=0;
     const lines=[];
     const gifts=db.items.map(it=>{const l=db.lists.find(x=>x.id===it.list);return it.gift&&l&&!isDest(l)&&{label:'🎁 '+it.title,g:it.gift}}).filter(Boolean);
     for(const {label,g,id} of [...gifts,...db.expenses.map(x=>({label:'🧾 '+x.label,g:x,id:x.id}))]){
       if(!g.price||g.event!==e.id)continue;
       const sh=sharesOf(g);
       if(!canEdit(g))continue;
+      names.by.add(g.by);g.parts.forEach(p=>names.part.add(p));
+      if((filters.by&&g.by!==filters.by)||(filters.part&&!g.parts.includes(filters.part)))continue;
+      total+=g.price;
       const tags=[...new Set([g.by,...g.parts])].map(p=>{
         const k=g.parts.indexOf(p),payer=p===g.by;
         return`<span class="tag ${payer?'payer':''}" ${payer?'title="A payé"':''}>${payer?'💳 ':''}${esc(p)}${k<0?'':' '+eur(sh[k])}</span>`;
@@ -287,8 +297,10 @@ const views={
       const pays=t.from===me(),other=pays?t.to:t.from;
       return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(other)}`:`${esc(other)} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
     }).join('');
-    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<div class="grid">${lines.join('')}</div>`;
-  }).join('')||'<p>Le budget apparaît quand vous participez à un événement.</p>'
+    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<p><small>${lines.length} dépense(s) affichée(s), total ${eur(total)}</small></p>${lines.join('')}`;
+  }).join('');
+    return sections?`<div class="row">${select('by','Payé par')}${select('part','Avec la participation de')}</div>${sections}`:'<p>Le budget apparaît quand vous participez à un événement.</p>';
+  }
 };
 function render(){
   paint();
@@ -356,6 +368,7 @@ const actions={
     if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
     if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
     if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p>Ma couleur</p><div class="row"><button type="button" data-a="color" data-id="sapin" style="background:#0f5c4d;color:#fff">Sapin</button><button type="button" data-a="color" data-id="bleu" style="background:#1d4e9e;color:#fff">Bleu</button><button type="button" data-a="color" data-id="violet" style="background:#6b2fa0;color:#fff">Violet</button><button type="button" data-a="color" data-id="rouge" style="background:#a51d2d;color:#fff">Rouge</button><button type="button" data-a="color" data-id="orange" style="background:#a34700;color:#fff">Orange</button><button type="button" data-a="color" data-id="rose" style="background:#a8256b;color:#fff">Rose</button></div>');
+    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p>Mon fond</p><div class="row"><button type="button" data-a="bg" data-id="teinte">Assorti</button><button type="button" data-a="bg" data-id="gris">Gris</button><button type="button" data-a="bg" data-id="sable">Sable</button><button type="button" data-a="bg" data-id="neutre">Blanc / noir</button></div>');
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg={...cfg,...v};store();
@@ -397,6 +410,10 @@ const actions={
     mutate(d=>d.colors[me()]=c);
   },
   onlyFree:()=>{onlyFree=!onlyFree;render()},
+  bg(k){
+    cfg.bg=k;store();db.backgrounds[me()]=k;paint();
+    mutate(d=>d.backgrounds[me()]=k);
+  },
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
@@ -480,6 +497,7 @@ document.addEventListener('input',e=>{
   const i=e.target;
   if(i.matches('[data-multi]')&&i.value&&!i.nextElementSibling){const n=i.cloneNode();n.value='';n.removeAttribute('value');i.after(n)}
 });
+document.addEventListener('change',e=>{const k=e.target.dataset.f;if(k){filters[k]=e.target.value;render()}});
 ready()?refresh():actions.config();
 </script>
 </body>
