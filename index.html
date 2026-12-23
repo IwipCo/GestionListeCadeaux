@@ -162,6 +162,7 @@ function ask(title,fields){
   const dlg=$('dialog'),f=$('dialog form');
   f.innerHTML=`<h2>${esc(title)}</h2>`+fields.map(([k,label,type,val,opts])=>{
     if(type==='select')return`<label>${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v==val?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
+    if(type==='links')return`<fieldset><legend>${label}</legend>${[...val,''].map(u=>`<input name="${k}" type="url" data-multi value="${esc(u)}" aria-label="Lien">`).join('')}</fieldset>`;
     if(type==='checks')return`<fieldset><legend>${label}</legend>${opts.map(o=>`<label><input type="checkbox" name="${k}" value="${esc(o)}" ${val.includes(o)?'checked':''}> ${esc(o)}</label>`).join('')}</fieldset>`;
     if(type==='check')return`<label><input type="checkbox" name="${k}" value="1"> ${label}</label>`;
     if(type==='file')return`<label>${label}<input name="${k}" type="file" accept="image/*"></label>`;
@@ -171,7 +172,7 @@ function ask(title,fields){
   return new Promise(done=>dlg.onclose=()=>{
     if(dlg.returnValue!=='ok')return done(null);
     const fd=new FormData(f);
-    done(Object.fromEntries(fields.map(([k,,type])=>[k,type==='checks'?fd.getAll(k):type==='file'?fd.get(k):(fd.get(k)||'').trim()])));
+    done(Object.fromEntries(fields.map(([k,,type])=>[k,type==='checks'?fd.getAll(k):type==='links'?fd.getAll(k).map(u=>u.trim()).filter(Boolean):type==='file'?fd.get(k):(fd.get(k)||'').trim()])));
   });
 }
 
@@ -185,6 +186,8 @@ const visible=(it,l)=>isDest(l)?!it.deleted&&(l.dest.includes(it.by)||it.accepte
 /* Affichage */
 const btn=(a,id,t)=>`<button data-a="${a}" data-id="${id||''}">${t}</button>`;
 const link=u=>/^https?:\/\//i.test(u)?u:'';
+const linksOf=it=>it.links||(it.link?[it.link]:[]);
+const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return'Voir un exemple'}};
 function itemHtml(it,l,rank,sort){
   const g=it.gift,mine=g&&canEdit(g),ev=g&&myEvents().find(e=>e.id===g.event);
   let status='',actions='';
@@ -201,9 +204,8 @@ function itemHtml(it,l,rank,sort){
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
   return`<div class="item ${rank===1?'p1':'p2'}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
-  ${it.budget?`<div>Prix estimé / max : ${eur(Math.round(it.budget*100))}</div>`:''}
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
-  ${link(it.link)?`<div><a href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Voir un exemple</a></div>`:''}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
+  ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
 }
 const rankOf=i=>i.order??i.prio*1000;
 const itemsOf=l=>db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>rankOf(a)-rankOf(b));
@@ -272,8 +274,8 @@ const canEdit=g=>[g.by,g.creator,...g.parts].includes(me());
 const openEvents=()=>myEvents().filter(e=>!e.closed);
 const sharesOf=g=>g.shares||g.parts.map((p,i)=>Math.floor(g.price/g.parts.length)+(i<g.price%g.parts.length?1:0));
 async function itemForm(it,extra=[]){
-  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['budget','Prix estimé / max (€)','text',it.budget||''],['link','Lien d’exemple (https)','url',it.link||''],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
-  return v&&v.title?{...v,budget:num(v.budget)>0?num(v.budget):0}:null;
+  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['links','Liens d’exemple (https)','links',linksOf(it)],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
+  return v&&v.title?{...v,link:''}:null;
 }
 const actions={
   tab:id=>{tab=id;eventId='';render()},
@@ -442,6 +444,11 @@ document.addEventListener('pointerdown',e=>{
   ['pointerup','pointercancel'].forEach(t=>document.addEventListener(t,end));
 });
 paint();
+/* Un nouveau champ de lien apparaît dès que le dernier est rempli */
+document.addEventListener('input',e=>{
+  const i=e.target;
+  if(i.matches('[data-multi]')&&i.value&&!i.nextElementSibling){const n=i.cloneNode();n.value='';n.removeAttribute('value');i.after(n)}
+});
 ready()?refresh():actions.config();
 </script>
 </body>
