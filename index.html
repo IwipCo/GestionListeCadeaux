@@ -51,6 +51,7 @@ h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 .tag.payer{border-color:var(--ribbon);color:var(--ribbon);font-weight:700}
 .swatch{width:2.4rem;height:2.4rem;padding:0;border:2px solid #888}
 dialog input[type=color]{width:3.5rem;height:2.4rem;padding:0;display:inline-block}
+dialog .actions{position:sticky;bottom:-1em;background:var(--card);padding:.6rem 0;margin-bottom:-1em;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -192,7 +193,7 @@ function ask(title,fields){
     if(type==='check')return`<label><input type="checkbox" name="${k}" value="1"> ${label}</label>`;
     if(type==='file')return`<label>${label}<input name="${k}" type="file" accept="image/*"></label>`;
     return`<label>${label}<input name="${k}" type="${type}" value="${esc(val)}"></label>`;
-  }).join('')+'<p class="row"><button value="ok">Valider</button><button value="no" formnovalidate>Annuler</button></p>';
+  }).join('')+'<p class="row actions"><button value="ok">Valider</button><button value="no" formnovalidate>Annuler</button></p>';
   dlg.returnValue='';dlg.showModal();
   return new Promise(done=>dlg.onclose=()=>{
     if(dlg.returnValue!=='ok')return done(null);
@@ -377,9 +378,9 @@ const actions={
   },
   async config(){
     const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||'']]);
-    if(cfg.token)$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
-    if(ready())$('dialog form').insertAdjacentHTML('beforeend',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
+    if(cfg.token)$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
+    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
+    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
     const v=await form;
     if(!v||Object.values(v).some(x=>!x))return;
     cfg={...cfg,...v};store();
@@ -501,6 +502,11 @@ document.addEventListener('input',e=>{
   if(i.matches('[data-multi]')&&i.value&&!i.nextElementSibling){const n=i.cloneNode();n.value='';n.removeAttribute('value');i.after(n)}
 });
 document.addEventListener('change',e=>{if(e.target.dataset.t)return setTheme(e.target.dataset.t,e.target.value);const k=e.target.dataset.f;if(k){filters[k]=e.target.value;render()}});
+/* Toucher à côté de la fenêtre la ferme sans enregistrer */
+$('dialog').addEventListener('pointerdown',e=>{
+  const d=e.currentTarget,r=d.getBoundingClientRect();
+  if(e.target===d&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)){e.preventDefault();d.close()}
+});
 ready()?refresh():actions.config();
 </script>
 </body>
