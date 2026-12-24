@@ -56,6 +56,7 @@ h1 svg rect{fill:var(--main)}h1 svg path{fill:var(--ribbon)}
 dialog input[type=color]{width:3.5rem;height:2.4rem;padding:0;display:inline-block}
 dialog .actions{position:sticky;bottom:-1em;background:var(--card);padding:.6rem 0;margin-bottom:-1em;border-top:1px solid var(--line)}
 .gifticon{flex:1;width:70%;min-height:0;align-self:center}.gifticon rect{fill:var(--main)}.gifticon path{fill:var(--ribbon)}
+textarea{display:block;width:100%;font:inherit;padding:.4rem}.note{white-space:pre-wrap;margin:.3rem 0}
 </style>
 </head>
 <body>
@@ -133,9 +134,27 @@ async function refresh(){
   say('Chargement…');
   try{
     db=(await load()).data;say('');
+    const next=db.renamed?.[cfg.name];
+    if(next&&!db.people.includes(cfg.name)){cfg.name=next;store()}
     const known=db.people.find(p=>p.toLowerCase()===me().toLowerCase());
     if(known){cfg.name=known;render()}else await mutate(d=>addPeople(d,[me()]));
   }catch(e){say(e.message)}
+}
+function renameAll(d,a,b){
+  const f=x=>x===a?b:x,all=x=>x&&[...new Set(x.map(f))];
+  const money=g=>{g.by=f(g.by);g.creator=f(g.creator);g.parts=g.parts.map(f)};
+  d.people=all(d.people);
+  d.lists.forEach(l=>{l.owner=f(l.owner);l.dest=all(l.dest)});
+  d.items.forEach(i=>{i.by=f(i.by);if(i.gift)money(i.gift)});
+  d.events.forEach(e=>{e.creator=f(e.creator);e.members=all(e.members)});
+  d.expenses.forEach(money);
+  d.payments.forEach(p=>{p.from=f(p.from);p.to=f(p.to)});
+  for(const k in d.family)d.family[k]=all(d.family[k]);
+  for(const o of [d.family,d.weights,d.themes])if(a in o){o[b]=o[a];delete o[a]}
+  /* mémorise l’ancien prénom pour les appareils qui l’utilisent encore */
+  d.renamed??={};
+  for(const k in d.renamed)d.renamed[k]=f(d.renamed[k]);
+  d.renamed[a]=b;delete d.renamed[b];
 }
 const addPeople=(d,names)=>names.forEach(n=>{if(!d.people.some(p=>p.toLowerCase()===n.toLowerCase()))d.people.push(n)});
 
@@ -193,6 +212,7 @@ function ask(title,fields){
   f.innerHTML=`<h2>${esc(title)}</h2>`+fields.map(([k,label,type,val,opts])=>{
     if(type==='select')return`<label>${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v==val?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
     if(type==='links')return`<fieldset><legend>${label}</legend>${[...val,''].map(u=>`<input name="${k}" type="url" data-multi value="${esc(u)}" aria-label="Lien">`).join('')}</fieldset>`;
+    if(type==='textarea')return`<label>${label}<textarea name="${k}" rows="3">${esc(val)}</textarea></label>`;
     if(type==='checks')return`<fieldset><legend>${label}</legend>${opts.map(o=>`<label><input type="checkbox" name="${k}" value="${esc(o)}" ${val.includes(o)?'checked':''}> ${esc(o)}</label>`).join('')}</fieldset>`;
     if(type==='check')return`<label><input type="checkbox" name="${k}" value="1"> ${label}</label>`;
     if(type==='file')return`<label>${label}<input name="${k}" type="file" accept="image/*"></label>`;
@@ -249,6 +269,7 @@ function itemHtml(it,l,rank,sort){
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
   return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
+  ${it.note?`<p class="note">${esc(it.note)}</p>`:''}
   ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
 }
 const rankOf=i=>i.order??i.prio*1000;
@@ -333,7 +354,7 @@ const canEdit=g=>[g.by,g.creator,...g.parts].includes(me());
 const openEvents=()=>myEvents().filter(e=>!e.closed);
 const sharesOf=g=>g.shares||g.parts.map((p,i)=>Math.floor(g.price/g.parts.length)+(i<g.price%g.parts.length?1:0));
 async function itemForm(it,extra=[]){
-  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['links','Liens d’exemple (https)','links',linksOf(it)],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
+  const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['note','Commentaire (taille, couleur, précisions…)','textarea',it.note||''],['links','Liens d’exemple (https)','links',linksOf(it)],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
   return v&&v.title?{...v,link:''}:null;
 }
 const actions={
@@ -407,11 +428,25 @@ const actions={
   async family(){
     $('dialog').close();
     await new Promise(r=>setTimeout(r,50));
-    const v=await ask('Mes proches',[['keep','Personnes que je gère (décocher pour retirer)','checks',family(),family()],['add','Ajouter des prénoms (enfant, conjoint), séparés par des virgules','text','']]);
+    const old=[...family()];
+    const v=await ask('Mes proches',[...old.map((n,i)=>['n'+i,esc(n)+' : renommer (vider pour retirer)','text',n]),['add','Ajouter des prénoms (enfant, conjoint), séparés par des virgules','text','']]);
     if(!v)return;
-    const added=v.add.split(',').map(n=>n.trim()).filter(Boolean).map(n=>db.people.find(p=>p.toLowerCase()===n.toLowerCase())||n);
-    const names=[...new Set([...v.keep,...added])].filter(n=>n!==me());
-    mutate(d=>{addPeople(d,names);d.family[me()]=names});
+    const added=v.add.split(',').map(n=>n.trim()).filter(Boolean);
+    mutate(d=>{
+      let names=[];
+      old.forEach((from,i)=>{
+        const to=v['n'+i];
+        if(!to)return;
+        if(to!==from){
+          if(d.people.some(p=>p!==from&&p.toLowerCase()===to.toLowerCase()))throw Error('Le prénom « '+to+' » existe déjà.');
+          renameAll(d,from,to);
+        }
+        names.push(to);
+      });
+      const extra=added.map(n=>d.people.find(p=>p.toLowerCase()===n.toLowerCase())||n);
+      names=[...new Set([...names,...extra])].filter(n=>n!==me());
+      addPeople(d,names);d.family[me()]=names;
+    });
   },
   strike:id=>mutate(d=>{const i=itemOf(d,id);i.struck=!i.struck}),
   async weights(){
