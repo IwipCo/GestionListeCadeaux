@@ -71,7 +71,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:c%100?2:0,maximumFractionDigits:2});
 const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},themes:{}});
-let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false;
+let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false,showOld=false;
 const filters={by:'',part:''};
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
@@ -245,12 +245,14 @@ const hidden=(i,l)=>{
   const t=esc('Non visible par '+l.dest.join(' et '));
   return`<details class="eye"><summary title="${t}" aria-label="${t}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></summary><small>${t}</small></details>`;
 };
-/* Contenu d’une liste, avec compteur et filtre (masqués au destinataire) */
+/* Contenu d’une liste : les cadeaux offerts lors d’un événement clos sont masqués par défaut */
+const isPast=i=>!!i.gift&&!!db.events.find(e=>e.id===i.gift.event)?.closed&&!(tab==='events'&&i.gift.event===eventId);
 function body(l,sort){
-  const all=itemsOf(l),filter=onlyFree&&!isDest(l);
-  const bar=isDest(l)?'':`<p class="row"><small>${all.filter(isFree).length} disponible(s) sur ${all.length}</small><button data-a="onlyFree" aria-pressed="${onlyFree}">${onlyFree?'Tout voir':'Voir les disponibles'}</button></p>`;
+  const items=itemsOf(l),all=items.filter(i=>!isPast(i)),past=items.filter(isPast),filter=onlyFree&&!isDest(l);
+  const count=isDest(l)?'':`<small>${all.filter(isFree).length} disponible(s) sur ${all.length}</small><button data-a="onlyFree" aria-pressed="${onlyFree}">${onlyFree?'Tout voir':'Voir les disponibles'}</button>`;
+  const old=past.length?`<button data-a="showOld" aria-pressed="${showOld}">${showOld?'Masquer':'Voir'} les cadeaux déjà offerts (${past.length})</button>`:'';
   const html=all.map((i,k)=>filter&&!isFree(i)?'':itemHtml(i,l,k+1,sort&&!filter)).join('');
-  return`${bar}<div class="grid">${html||`<p>${all.length?'Plus rien de disponible.':'Aucune idée pour le moment.'}</p>`}</div>`;
+  return`<p class="row">${count}${old}</p><div class="grid">${html||`<p>${all.length?'Plus rien de disponible.':'Aucune idée en cours.'}</p>`}</div>`+(showOld&&past.length?`<h3>Déjà offerts</h3><div class="grid">${past.map((i,k)=>itemHtml(i,l,k+1,false)).join('')}</div>`:'');
 }
 function itemHtml(it,l,rank,sort){
   const g=it.gift,mine=g&&canEdit(g),ev=g&&myEvents().find(e=>e.id===g.event);
@@ -376,7 +378,11 @@ const actions={
   async dropList(id){
     if(await ask('Supprimer cette liste et ses idées ?',[]))mutate(d=>{const l=d.lists.find(x=>x.id===id);if(l)l.deleted=true});
   },
-  close:id=>mutate(d=>{const e=d.events.find(x=>x.id===id);if(e)e.closed=!e.closed}),
+  async close(id){
+    const closed=!db.events.find(x=>x.id===id)?.closed;
+    if(closed&&!await ask('Clore l’événement ? Ses cadeaux seront masqués des listes, y compris pour leurs destinataires. À faire après la remise des cadeaux.',[]))return;
+    mutate(d=>{const e=d.events.find(x=>x.id===id);if(e)e.closed=closed});
+  },
   async expense(id,b){
     const x=db.expenses.find(x=>x.id===id),before=JSON.stringify(x);
     const ev=myEvents().find(e=>e.id===(x?x.event:b.dataset.ev));
@@ -460,6 +466,8 @@ const actions={
     mutate(d=>people.forEach((p,i)=>d.weights[p]=n[i]));
   },
   theme(id){const [k,v]=id.split(':');setTheme(k,v)},
+  onlyFree:()=>{onlyFree=!onlyFree;render()},
+  showOld:()=>{showOld=!showOld;render()},
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
