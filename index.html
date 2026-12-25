@@ -210,9 +210,10 @@ async function split(v,old,gid){
   if(!parts.length||!(price>=0)){say('Vérifiez le montant et les participants.');return null}
   if(mode==='equal')return{price,parts,mode};
   if(mode==='weight'){
-    const total=parts.reduce((a,p)=>a+weight(p,gid),0),shares=parts.map(p=>Math.floor(price*weight(p,gid)/total));
+    const total=parts.reduce((a,p)=>a+weight(p,gid),0),shares=parts.map(p=>total?Math.floor(price*weight(p,gid)/total):0);
+    if(!total){say('Tous les participants ont 0 part, rien n’a été enregistré.');return null}
     let rest=price-shares.reduce((a,b)=>a+b,0);
-    for(let i=0;rest>0;i++,rest--)shares[i%shares.length]++;
+    for(let i=0;rest>0;i++)if(weight(parts[i%parts.length],gid)){shares[i%parts.length]++;rest--}
     return{price,parts,mode,shares};
   }
   if(!price){say('Indiquez le montant pour une répartition inégale.');return null}
@@ -492,7 +493,7 @@ const actions={
     const v=await ask('Parts dans « '+g.name+' »',people.map((p,i)=>['w'+i,esc(disp(p)),'text',weight(p,id)]));
     if(!v)return;
     const n=people.map((p,i)=>num(v['w'+i]));
-    if(n.some(x=>!(x>0)))return say('Chaque nombre de parts doit être supérieur à 0.');
+    if(n.some(x=>!(x>=0)))return say('Chaque nombre de parts doit être 0 ou plus.');
     mutate(d=>{const x=d.groups.find(x=>x.id===id);if(x){x.weights??={};people.forEach((p,i)=>x.weights[p]=n[i])}});
   },
   theme(id){const [k,v]=id.split(':');setTheme(k,v)},
