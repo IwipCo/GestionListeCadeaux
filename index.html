@@ -298,7 +298,7 @@ function itemHtml(it,l,rank,sort){
   }
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
-  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)||it.by===l.owner?'':mates().has(it.by)?', idée de '+esc(disp(it.by)):', idée proposée'}${it.deleted?' (retiré de la liste)':''}</small>
+  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)||it.by===l.owner?'':mates().has(it.by)?', idée de '+esc(disp(it.by)):''}${it.deleted?' (retiré de la liste)':''}</small>
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
   ${it.note?`<p class="note">${esc(it.note)}</p>`:''}
   ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
