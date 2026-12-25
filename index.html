@@ -163,7 +163,7 @@ function renameAll(d,a,b){
   const f=x=>x===a?b:x,all=x=>x&&[...new Set(x.map(f))];
   const money=g=>{g.by=f(g.by);g.creator=f(g.creator);g.parts=g.parts.map(f)};
   d.people=all(d.people);
-  d.groups?.forEach(g=>{g.creator=f(g.creator);g.members=all(g.members)});
+  d.groups?.forEach(g=>{g.creator=f(g.creator);g.members=all(g.members);if(g.weights&&a in g.weights){g.weights[b]=g.weights[a];delete g.weights[a]}});
   d.lists.forEach(l=>{l.owner=f(l.owner);l.dest=all(l.dest)});
   d.items.forEach(i=>{i.by=f(i.by);if(i.gift)money(i.gift)});
   d.events.forEach(e=>{e.creator=f(e.creator);e.members=all(e.members)});
@@ -203,14 +203,14 @@ function showPhotos(){
 const picture=(l,cls)=>l.photo?`<img class="${cls}" data-photo="${esc(l.photo)}" alt="">`:link(l.image)?`<img class="${cls}" src="${esc(l.image)}" alt="" referrerpolicy="no-referrer">`:'';
 
 /* Répartition : parts égales, en % ou en euros (montants en centimes) */
-const MODES=[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros'],['weight','Selon le nombre de parts (réglages)']];
-const weight=p=>db.weights[p]||1;
-async function split(v,old){
+const MODES=[['equal','Parts égales'],['pct','En pourcentage'],['eur','En euros'],['weight','Selon le nombre de parts (groupe)']];
+const weight=(p,gid)=>db.groups.find(g=>g.id===gid)?.weights?.[p]??db.weights[p]??1;
+async function split(v,old,gid){
   const price=v.price?Math.round(num(v.price)*100):0,parts=v.parts,mode=v.mode;
   if(!parts.length||!(price>=0)){say('Vérifiez le montant et les participants.');return null}
   if(mode==='equal')return{price,parts,mode};
   if(mode==='weight'){
-    const total=parts.reduce((a,p)=>a+weight(p),0),shares=parts.map(p=>Math.floor(price*weight(p)/total));
+    const total=parts.reduce((a,p)=>a+weight(p,gid),0),shares=parts.map(p=>Math.floor(price*weight(p,gid)/total));
     let rest=price-shares.reduce((a,b)=>a+b,0);
     for(let i=0;rest>0;i++,rest--)shares[i%shares.length]++;
     return{price,parts,mode,shares};
@@ -329,7 +329,7 @@ function transfers(d,ev){
   return out;
 }
 const views={
-  groups:()=>`<p>${btn('group','','➕ Nouveau groupe')}</p><div class="grid">${myGroups().map(g=>`<div class="item"><b>👥 ${esc(g.name)}</b><p>${esc(g.members.map(disp).join(', '))}</p>${btn('invite',g.id,'🔗 Inviter')} ${g.creator===me()?btn('group',g.id,'✏️ Modifier'):''}</div>`).join('')||'<p>Vous n’êtes dans aucun groupe.</p>'}</div>`,
+  groups:()=>`<p>${btn('group','','➕ Nouveau groupe')} ${btn('join','','📥 Rejoindre avec un lien')}</p><div class="grid">${myGroups().map(g=>`<div class="item"><b>👥 ${esc(g.name)}</b><p>${esc(g.members.map(disp).join(', '))}</p>${btn('invite',g.id,'🔗 Inviter')} ${btn('group',g.id,'✏️ Modifier')} ${btn('weights',g.id,'⚖️ Parts')}</div>`).join('')||'<p>Vous n’êtes dans aucun groupe.</p>'}</div>`,
   mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(allLists().filter(isMine).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
   others:()=>{
     const all=allLists(),l=all.find(x=>x.id===sel);
@@ -366,7 +366,8 @@ const views={
       const pays=t.from===me(),other=pays?t.to:t.from;
       return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(disp(other))}`:`${esc(disp(other))} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
     }).join('');
-    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<p><small>${lines.length} dépense(s) affichée(s), total ${eur(total)}</small></p>${lines.join('')}`;
+    const paid=db.payments.filter(p=>p.event===e.id&&(p.from===me()||p.to===me())).map(p=>`<div class="item line"><span>✅ <b>${esc(disp(p.from))}</b> a remboursé <b>${eur(p.amount)}</b> à <b>${esc(disp(p.to))}</b></span><button data-a="unpay" data-id="${p.id}" title="Annuler ce remboursement" aria-label="Annuler ce remboursement">↩️</button></div>`).join('');
+    return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<p><small>${lines.length} dépense(s) affichée(s), total ${eur(total)}</small></p>${lines.join('')}${paid?'<h3>Remboursements effectués</h3>'+paid:''}`;
   }).join('');
     return sections?`<div class="row">${select('by','Payé par')}${select('part','Avec la participation de')}</div>${sections}`:'<p>Le budget apparaît quand vous participez à un événement.</p>';
   }
@@ -422,7 +423,7 @@ const actions={
     const v=await ask('Dépense',[['label','Intitulé (repas, emballage…)','text',x?.label||''],['by','Qui paye ?','select',x?.by||me(),people.map(p=>[p,disp(p)])],['price','Montant en euros','text',x?x.price/100:''],['parts','Qui participe ?','checks',x?.parts||ev.members,people],['mode','Répartition (avancé)','select',x?.mode||'equal',MODES]]);
     if(!v)return;
     if(!v.label||!(num(v.price)>0))return say('Indiquez un intitulé et un montant.');
-    const part=await split(v,x);
+    const part=await split(v,x,ev.group);
     if(!part)return;
     const data={id:x?.id||uid(),event:ev.id,label:v.label,by:v.by,creator:x?.creator||me(),...part};
     mutate(d=>{
@@ -441,7 +442,7 @@ const actions={
   async config(){
     const form=ask('Réglages',[['name','Votre prénom et nom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||''],['invite','Lien d’invitation (facultatif, à coller ici)','text','']]);
 
-    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
+    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button></p>');
     if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
     const v=await form;
     if(!v)return;
@@ -486,15 +487,13 @@ const actions={
     });
   },
   strike:id=>mutate(d=>{const i=itemOf(d,id);i.struck=!i.struck}),
-  async weights(){
-    $('dialog').close();
-    await new Promise(r=>setTimeout(r,50));
-    const people=known();
-    const v=await ask('Nombre de parts par personne',people.map((p,i)=>['w'+i,esc(p),'text',weight(p)]));
+  async weights(id){
+    const g=db.groups.find(x=>x.id===id),people=known(g.members);
+    const v=await ask('Parts dans « '+g.name+' »',people.map((p,i)=>['w'+i,esc(disp(p)),'text',weight(p,id)]));
     if(!v)return;
     const n=people.map((p,i)=>num(v['w'+i]));
     if(n.some(x=>!(x>0)))return say('Chaque nombre de parts doit être supérieur à 0.');
-    mutate(d=>people.forEach((p,i)=>d.weights[p]=n[i]));
+    mutate(d=>{const x=d.groups.find(x=>x.id===id);if(x){x.weights??={};people.forEach((p,i)=>x.weights[p]=n[i])}});
   },
   theme(id){const [k,v]=id.split(':');setTheme(k,v)},
   onlyFree:()=>{onlyFree=!onlyFree;render()},
@@ -533,7 +532,7 @@ const actions={
     const mode=g?.mode||'equal';
     const v=await ask('Offrir : '+it.title,[['by','Qui paye ?','select',g?.by||me(),people.map(p=>[p,disp(p)])],['price','Prix en euros (vide si pas encore acheté)','text',g?.price?g.price/100:''],['parts','Qui participe ?','checks',g?.parts||[me()],people],['mode','Répartition (avancé)','select',mode,MODES]]);
     if(!v)return;
-    const part=await split(v,g);
+    const part=await split(v,g,ev.group);
     if(!part)return;
     const gift={by:v.by,creator:g?.creator||me(),event:ev.id,...part};
     mutate(d=>{const i=itemOf(d,id);if(JSON.stringify(i.gift)!==before)throw Error('La réservation vient de changer, réessayez.');if(!g&&d.events.find(e=>e.id===ev.id)?.closed)throw Error('Cet événement vient d’être clos.');if(!g&&i.struck)throw Error('Ce cadeau vient d’être barré.');i.gift=gift});
@@ -553,6 +552,14 @@ const actions={
     const data={...v,group:group.id,members:[...new Set([me(),...v.members])]};
     mutate(d=>{const x=d.events.find(x=>x.id===id);x?Object.assign(x,data):d.events.push({id:uid(),creator:me(),...data})});
   },
+  async join(){
+    const v=await ask('Rejoindre un groupe',[['link','Collez le lien d’invitation reçu','text','']]);
+    if(!v||!v.link)return;
+    let c;
+    try{c=JSON.parse(decodeURIComponent(atob(v.link.split('#invite=')[1])))}catch(e){return say('Lien d’invitation illisible.')}
+    if(c.owner!==cfg.owner||c.repo!==cfg.repo||c.path!==cfg.path||!c.join)return say('Ce lien ne correspond pas à un groupe de ces données.');
+    cfg={...cfg,token:c.token,join:c.join};store();refresh();
+  },
   async group(id){
     const g=db.groups.find(x=>x.id===id);
     const people=[...new Set([...(g?.members||[]),...known()])].filter(p=>p!==me());
@@ -566,6 +573,9 @@ const actions={
       d.events.filter(e=>e.group===id).forEach(e=>e.members=e.members.filter(m=>!out.includes(m)));
       Object.assign(x,{name:v.name,members});
     });
+  },
+  async unpay(id){
+    if(await ask('Annuler ce remboursement ? La somme sera de nouveau due.',[]))mutate(d=>{d.payments=d.payments.filter(p=>p.id!==id)});
   },
   async pay(event,b){
     const other=b.dataset.p,net=+b.dataset.v;
