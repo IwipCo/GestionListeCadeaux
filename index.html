@@ -70,8 +70,8 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const eur=c=>(c/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:c%100?2:0,maximumFractionDigits:2});
-const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},themes:{}});
-let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false,showOld=false;
+const empty=()=>({people:[],lists:[],items:[],events:[],payments:[],expenses:[],family:{},weights:{},themes:{},groups:[]});
+let cfg={},db=empty(),tab='mine',busy=false,flipped='',sel='',eventId='',onlyFree=false,showOld=false,askedName=false;
 const filters={by:'',part:''};
 try{cfg=JSON.parse(localStorage.getItem('cadeaux')||'{}')}catch(e){}
 const me=()=>cfg.name;
@@ -136,14 +136,34 @@ async function refresh(){
     db=(await load()).data;say('');
     const next=db.renamed?.[cfg.name];
     if(next&&!db.people.includes(cfg.name)){cfg.name=next;store()}
-    const known=db.people.find(p=>p.toLowerCase()===me().toLowerCase());
-    if(known){cfg.name=known;render()}else await mutate(d=>addPeople(d,[me()]));
+    const same=db.people.filter(p=>!cfg.name.includes(' ')&&p.split(' ')[0].toLowerCase()===cfg.name.toLowerCase());
+    const found=db.people.find(p=>p.toLowerCase()===cfg.name.toLowerCase())||(same.length===1&&same[0]);
+    if(found){cfg.name=found;store()}
+    if(!found||!db.groups.length||cfg.join){
+      await mutate(d=>{
+        addPeople(d,[me()]);
+        if(!d.groups.length){const id=uid();d.groups.push({id,name:'Famille',creator:me(),members:[...d.people]});d.events.forEach(e=>e.group=id)}
+        const g=d.groups.find(g=>g.id===cfg.join);
+        if(g&&!g.members.includes(me()))g.members.push(me());
+      });
+      if(db.groups.length){delete cfg.join;store()}
+    }else render();
+    if(!me().includes(' ')&&!askedName&&!$('dialog').open){
+      askedName=true;
+      const v=await ask('Complétez votre nom',[['last','Nom de famille (seul le prénom sera affiché)','text','']]);
+      if(v?.last){
+        const old=me(),full=old+' '+v.last;
+        await mutate(d=>{if(d.people.includes(full))throw Error('Ce nom complet existe déjà.');renameAll(d,old,full)});
+        if(db.people.includes(full)){cfg.name=full;store();render()}
+      }
+    }
   }catch(e){say(e.message)}
 }
 function renameAll(d,a,b){
   const f=x=>x===a?b:x,all=x=>x&&[...new Set(x.map(f))];
   const money=g=>{g.by=f(g.by);g.creator=f(g.creator);g.parts=g.parts.map(f)};
   d.people=all(d.people);
+  d.groups?.forEach(g=>{g.creator=f(g.creator);g.members=all(g.members)});
   d.lists.forEach(l=>{l.owner=f(l.owner);l.dest=all(l.dest)});
   d.items.forEach(i=>{i.by=f(i.by);if(i.gift)money(i.gift)});
   d.events.forEach(e=>{e.creator=f(e.creator);e.members=all(e.members)});
@@ -197,7 +217,7 @@ async function split(v,old){
   }
   if(!price){say('Indiquez le montant pour une répartition inégale.');return null}
   const pct=mode==='pct';
-  const w=await ask(pct?'Parts en % (total 100)':`Parts en euros (total ${eur(price)})`,parts.map((p,i)=>{const k=old?.mode===mode?old.parts.indexOf(p):-1;return['s'+i,esc(p),'text',k<0?'':pct?old.pct[k]:old.shares[k]/100]}));
+  const w=await ask(pct?'Parts en % (total 100)':`Parts en euros (total ${eur(price)})`,parts.map((p,i)=>{const k=old?.mode===mode?old.parts.indexOf(p):-1;return['s'+i,esc(disp(p)),'text',k<0?'':pct?old.pct[k]:old.shares[k]/100]}));
   if(!w)return null;
   const n=parts.map((p,i)=>num(w['s'+i]||0));
   if(n.some(x=>!(x>=0))||Math.abs(n.reduce((a,b)=>a+b,0)-(pct?100:price/100))>.001){say('Le total des parts ne correspond pas, rien n’a été enregistré.');return null}
@@ -213,8 +233,8 @@ function ask(title,fields){
     if(type==='select')return`<label>${label}<select name="${k}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v==val?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
     if(type==='links')return`<fieldset><legend>${label}</legend>${[...val,''].map(u=>`<input name="${k}" type="url" data-multi value="${esc(u)}" aria-label="Lien">`).join('')}</fieldset>`;
     if(type==='textarea')return`<label>${label}<textarea name="${k}" rows="3">${esc(val)}</textarea></label>`;
-    if(type==='checks')return`<fieldset><legend>${label}</legend>${opts.map(o=>`<label><input type="checkbox" name="${k}" value="${esc(o)}" ${val.includes(o)?'checked':''}> ${esc(o)}</label>`).join('')}</fieldset>`;
-    if(type==='check')return`<label><input type="checkbox" name="${k}" value="1"> ${label}</label>`;
+    if(type==='checks')return`<fieldset><legend>${label}</legend>${opts.map(o=>`<label><input type="checkbox" name="${k}" value="${esc(o)}" ${val.includes(o)?'checked':''}> ${esc(disp(o))}</label>`).join('')}</fieldset>`;
+    if(type==='check')return`<label><input type="checkbox" name="${k}" value="1" ${val?'checked':''}> ${label}</label>`;
     if(type==='file')return`<label>${label}<input name="${k}" type="file" accept="image/*"></label>`;
     return`<label>${label}<input name="${k}" type="${type}" value="${esc(val)}"></label>`;
   }).join('')+'<p class="row actions"><button value="ok">Valider</button><button value="no" formnovalidate>Annuler</button></p>';
@@ -227,8 +247,16 @@ function ask(title,fields){
 }
 
 /* Règles de visibilité */
-const title=l=>!l.name||[l.owner,l.dest.join(' et ')].some(n=>l.name==='Liste de '+n)?l.dest.join(' et '):l.name;
+const title=l=>{
+  const auto=!l.name||(l.name.startsWith('Liste de ')&&[l.owner,...l.dest,l.dest.join(' et ')].some(n=>[n,n.split(' ')[0]].includes(l.name.slice(9))));
+  return auto?l.dest.map(disp).join(' et '):l.name;
+};
 const family=()=>db.family[me()]||[];
+const myGroups=()=>db.groups.filter(g=>g.members.includes(me()));
+const mates=()=>new Set([me(),...family(),...myGroups().flatMap(g=>g.members)]);
+const known=(ms=[...mates()])=>[...new Set(ms.flatMap(p=>[p,...(db.family[p]||[])]))];
+/* Prénom seul, avec l’initiale du nom en cas d’homonyme */
+const disp=n=>{const [f,...r]=String(n).split(' ');return r.length&&known().some(p=>p!==n&&p.split(' ')[0]===f)?f+' '+r.at(-1)[0]+'.':f};
 const myEvents=()=>db.events.filter(e=>e.members.includes(me()));
 const isDest=l=>l.dest.includes(me());
 const visible=(it,l)=>isDest(l)?!it.deleted&&(l.dest.includes(it.by)||it.accepted||it.share):!it.deleted||!!it.gift;
@@ -242,7 +270,7 @@ const isFree=i=>!i.gift&&!i.struck&&!i.deleted;
 const badge=(i,l)=>isDest(l)?'':i.gift?`<span class="badge">${i.gift.price?'🎁 Acheté':'⏳ Réservé'}</span> `:isFree(i)?'<span class="badge free">Disponible</span> ':'';
 const hidden=(i,l)=>{
   if(isDest(l)||l.dest.includes(i.by)||i.accepted||i.share)return'';
-  const t=esc('Non visible par '+l.dest.join(' et '));
+  const t=esc('Non visible par '+l.dest.map(disp).join(' et '));
   return`<details class="eye"><summary title="${t}" aria-label="${t}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></summary><small>${t}</small></details>`;
 };
 /* Contenu d’une liste : les cadeaux offerts lors d’un événement clos sont masqués par défaut */
@@ -263,13 +291,13 @@ function itemHtml(it,l,rank,sort){
     if(pending)status='<p><small>Proposée au destinataire, en attente de réponse.</small></p>';
     if(!g){actions=it.struck||(tab==='events'&&db.events.find(e=>e.id===eventId)?.closed)?'':btn('gift',it.id,'🎁 Offrir')}
     else{
-      status+=`<p><b>${g.price?'Acheté':'Réservé'}</b>${ev||mine?` par ${esc(g.by)}`:''}${ev?`, ${esc(ev.name)}`:''}${ev&&g.price?`, ${eur(g.price)}`:''}</p>`;
+      status+=`<p><b>${g.price?'Acheté':'Réservé'}</b>${ev||mine?` par ${esc(disp(g.by))}`:''}${ev?`, ${esc(ev.name)}`:''}${ev&&g.price?`, ${eur(g.price)}`:''}</p>`;
       if(mine)actions=btn('gift',it.id,'💶 Paiement et parts')+btn('free',it.id,'Annuler');
     }
   }
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
-  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)?'':', idée de '+esc(it.by)}${it.deleted?' (retiré de la liste)':''}</small>
+  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)||it.by===l.owner?'':mates().has(it.by)?', idée de '+esc(disp(it.by)):', idée proposée'}${it.deleted?' (retiré de la liste)':''}</small>
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
   ${it.note?`<p class="note">${esc(it.note)}</p>`:''}
   ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
@@ -277,9 +305,9 @@ function itemHtml(it,l,rank,sort){
 const rankOf=i=>i.order??i.prio*1000;
 const itemsOf=l=>db.items.filter(i=>i.list===l.id&&visible(i,l)).sort((a,b)=>rankOf(a)-rankOf(b));
 const isMine=l=>l.owner===me()||isDest(l);
-const who=l=>`<small>Pour ${esc(l.dest.join(', '))}, gérée par ${esc(l.owner)}</small>`;
+const who=l=>`<small>Pour ${esc(l.dest.map(disp).join(', '))}, gérée par ${esc(disp(l.owner))}</small>`;
 const listHtml=l=>`<section class="list"><h2>${esc(title(l))}</h2>${picture(l,'cover')}${who(l)}${body(l,isMine(l))}<p class="row">${btn('add',l.id,isMine(l)?'Ajouter un cadeau':'Proposer une idée')}${l.owner===me()?btn('list',l.id,'Modifier la liste')+btn('dropList',l.id,'🗑️ Supprimer la liste'):''}</p></section>`;
-const allLists=()=>db.lists.filter(l=>!l.deleted);
+const allLists=()=>{const m=mates();return db.lists.filter(l=>!l.deleted&&[l.owner,...l.dest].some(p=>m.has(p)))};
 function transfers(d,ev){
   const net={},add=(p,v)=>net[p]=(net[p]||0)+v;
   const gifts=d.items.filter(i=>i.gift&&d.lists.some(l=>l.id===i.list)).map(i=>i.gift);
@@ -301,6 +329,7 @@ function transfers(d,ev){
   return out;
 }
 const views={
+  groups:()=>`<p>${btn('group','','➕ Nouveau groupe')}</p><div class="grid">${myGroups().map(g=>`<div class="item"><b>👥 ${esc(g.name)}</b><p>${esc(g.members.map(disp).join(', '))}</p>${btn('invite',g.id,'🔗 Inviter')} ${g.creator===me()?btn('group',g.id,'✏️ Modifier'):''}</div>`).join('')||'<p>Vous n’êtes dans aucun groupe.</p>'}</div>`,
   mine:()=>`<p>${btn('list','','Nouvelle liste')}</p>`+(allLists().filter(isMine).map(listHtml).join('')||'<p>Aucune liste. Créez la vôtre.</p>'),
   others:()=>{
     const all=allLists(),l=all.find(x=>x.id===sel);
@@ -308,13 +337,13 @@ const views={
   },
   events:()=>{
     const e=myEvents().find(x=>x.id===eventId);
-    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+'<div class="grid">'+([...myEvents()].sort((a,b)=>!!a.closed-!!b.closed).map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">${x.closed?'🔒':'📅'} <b>${esc(x.name)}</b>${x.closed?' (clos)':''} <small>${esc(x.date)}</small><br><small>${esc(x.members.join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>')+'</div>';
+    if(!e)return`<p>${btn('event','','➕ Nouvel événement')} ${btn('clean','','🧹 Nettoyer les personnes')}</p>`+'<div class="grid">'+([...myEvents()].sort((a,b)=>!!a.closed-!!b.closed).map(x=>`<button class="item" style="display:block;width:100%;text-align:left" data-a="open" data-id="${x.id}">${x.closed?'🔒':'📅'} <b>${esc(x.name)}</b>${x.closed?' (clos)':''} <small>${esc(x.date)}</small><br><small>${esc(x.members.map(disp).join(', '))}</small></button>`).join('')||'<p>Vous n’êtes inscrit à aucun événement.</p>')+'</div>';
     const shown=allLists().filter(l=>!isDest(l)&&[l.owner,...l.dest].some(p=>e.members.includes(p)));
-    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.join(', '))}</p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${body(l,false)}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
+    return`<p>${btn('open','','← Événements')}</p><h2>📅 ${esc(e.name)}</h2><p>${esc(e.members.map(disp).join(', '))}</p><p><small>Groupe : ${esc(db.groups.find(g=>g.id===e.group)?.name||'')}</small></p>${e.closed?'<p><b>🔒 Événement clos</b></p>':''}${e.creator===me()?btn('close',e.id,e.closed?'🔓 Rouvrir':'🔒 Clore')+' '+btn('event',e.id,'✏️ Modifier')+' '+btn('dropEvent',e.id,'🗑️ Supprimer'):''}`+(shown.map(l=>`<section class="list"><h2>${esc(title(l))}</h2>${body(l,false)}</section>`).join('')||'<p>Aucune liste des participants à offrir.</p>');
   },
   budget:()=>{
     const names={by:new Set([filters.by]),part:new Set([filters.part])};
-    const select=(k,label)=>`<label>${label}<select data-f="${k}"><option value="">Tout le monde</option>${[...names[k]].filter(Boolean).sort((a,b)=>a.localeCompare(b)).map(n=>`<option ${n===filters[k]?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
+    const select=(k,label)=>`<label>${label}<select data-f="${k}"><option value="">Tout le monde</option>${[...names[k]].filter(Boolean).sort((a,b)=>a.localeCompare(b)).map(n=>`<option value="${esc(n)}" ${n===filters[k]?'selected':''}>${esc(disp(n))}</option>`).join('')}</select></label>`;
     const sections=myEvents().map(e=>{
     let total=0;
     const lines=[];
@@ -328,14 +357,14 @@ const views={
       total+=g.price;
       const tags=[...new Set([g.by,...g.parts])].map(p=>{
         const k=g.parts.indexOf(p),payer=p===g.by;
-        return`<span class="tag ${payer?'payer':''}" ${payer?'title="A payé"':''}>${payer?'💳 ':''}${esc(p)}${k<0?'':' '+eur(sh[k])}</span>`;
+        return`<span class="tag ${payer?'payer':''}" ${payer?'title="A payé"':''}>${payer?'💳 ':''}${esc(disp(p))}${k<0?'':' '+eur(sh[k])}</span>`;
       }).join('');
       const icon=(a,i,t)=>`<button data-a="${a}" data-id="${id}" title="${t}" aria-label="${t}">${i}</button>`;
       lines.push(`<div class="item"><div class="line"><span><b>${esc(label)}</b> ${eur(g.price)}</span>${id?icon('expense','✏️','Modifier')+icon('dropExpense','🗑️','Supprimer'):''}</div><div class="tags">${tags}</div></div>`);
     }
     const due=transfers(db,e.id).filter(t=>t.from===me()||t.to===me()).map(t=>{
       const pays=t.from===me(),other=pays?t.to:t.from;
-      return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(other)}`:`${esc(other)} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
+      return`<div class="item ${pays?'p1':'p2'}">${pays?`Vous devez <b>${eur(t.amount)}</b> à ${esc(disp(other))}`:`${esc(disp(other))} vous doit <b>${eur(t.amount)}</b>`} <button data-a="pay" data-id="${e.id}" data-p="${esc(other)}" data-v="${pays?-t.amount:t.amount}">Marquer remboursé</button></div>`;
     }).join('');
     return`<h2>${esc(e.name)}</h2><p><button data-a="expense" data-ev="${e.id}">➕ Ajouter une dépense</button></p>${due||'<p>Vos comptes sont à l’équilibre.</p>'}<p><small>${lines.length} dépense(s) affichée(s), total ${eur(total)}</small></p>${lines.join('')}`;
   }).join('');
@@ -344,7 +373,7 @@ const views={
 };
 function render(){
   paint();
-  $('nav').innerHTML=[['mine','📝 Mes listes'],['others','🎁 Voir toutes les listes'],['events','📅 Événements'],['budget','💶 Budget']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
+  $('nav').innerHTML=[['mine','📝 Mes listes'],['others','🎁 Voir toutes les listes'],['events','📅 Événements'],['budget','💶 Budget'],['groups','👥 Groupes']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
   $('main').innerHTML=`<small>Connecté : ${esc(me())}</small>`+views[tab]();
   flipped='';
   showPhotos();
@@ -355,6 +384,7 @@ const itemOf=(d,id)=>{const i=d.items.find(x=>x.id===id);if(!i)throw Error('Ce c
 const canEdit=g=>[g.by,g.creator,...g.parts].includes(me());
 const openEvents=()=>myEvents().filter(e=>!e.closed);
 const sharesOf=g=>g.shares||g.parts.map((p,i)=>Math.floor(g.price/g.parts.length)+(i<g.price%g.parts.length?1:0));
+const surpriseField=(l,on)=>['surprise',esc('🤫 Surprise (non visible par '+l.dest.map(disp).join(' et ')+')'),'check',on];
 async function itemForm(it,extra=[]){
   const v=await ask('Cadeau',[['title','Nom','text',it.title||''],['note','Commentaire (taille, couleur, précisions…)','textarea',it.note||''],['links','Liens d’exemple (https)','links',linksOf(it)],['image','Adresse d’une image (https)','url',it.image||''],...extra]);
   return v&&v.title?{...v,link:''}:null;
@@ -365,14 +395,15 @@ const actions={
   flip:id=>{sel=sel===id?'':id;flipped=sel;render()},
   open:id=>{eventId=id;render()},
   async clean(){
-    const v=await ask('Retirer des personnes',[['out','Cochez les prénoms à retirer (doublons, erreurs…)','checks',[],db.people.filter(p=>p!==me())]]);
+    const v=await ask('Retirer des personnes',[['out','Cochez les prénoms à retirer (doublons, erreurs…)','checks',[],known().filter(p=>p!==me())]]);
     if(!v||!v.out.length)return;
     const keep=p=>!v.out.includes(p);
-    mutate(d=>{d.people=d.people.filter(keep);d.events.forEach(e=>{if(e.creator===me())e.members=e.members.filter(keep)});if(d.family[me()])d.family[me()]=d.family[me()].filter(keep)});
+    mutate(d=>{d.people=d.people.filter(keep);d.groups.forEach(g=>{if(g.creator===me())g.members=g.members.filter(keep)});d.events.forEach(e=>{if(e.creator===me())e.members=e.members.filter(keep)});if(d.family[me()])d.family[me()]=d.family[me()].filter(keep)});
   },
   async invite(id,b){
+    if(!confirm('Ce lien donne accès à toutes les données. L’envoyer uniquement en privé. Copier ?'))return;
     const {owner,repo,path,token}=cfg;
-    const url=location.origin+location.pathname+'#invite='+btoa(encodeURIComponent(JSON.stringify({owner,repo,path,token})));
+    const url=location.origin+location.pathname+'#invite='+btoa(encodeURIComponent(JSON.stringify({owner,repo,path,token,join:id})));
     try{await navigator.clipboard.writeText(url);b.textContent='Lien copié'}catch(e){prompt('Copiez ce lien :',url)}
   },
   async dropList(id){
@@ -388,7 +419,7 @@ const actions={
     const ev=myEvents().find(e=>e.id===(x?x.event:b.dataset.ev));
     if(!ev)return;
     const people=[...new Set([...ev.members,...(x?.parts||[])])];
-    const v=await ask('Dépense',[['label','Intitulé (repas, emballage…)','text',x?.label||''],['by','Qui paye ?','select',x?.by||me(),people.map(p=>[p,p])],['price','Montant en euros','text',x?x.price/100:''],['parts','Qui participe ?','checks',x?.parts||ev.members,people],['mode','Répartition (avancé)','select',x?.mode||'equal',MODES]]);
+    const v=await ask('Dépense',[['label','Intitulé (repas, emballage…)','text',x?.label||''],['by','Qui paye ?','select',x?.by||me(),people.map(p=>[p,disp(p)])],['price','Montant en euros','text',x?x.price/100:''],['parts','Qui participe ?','checks',x?.parts||ev.members,people],['mode','Répartition (avancé)','select',x?.mode||'equal',MODES]]);
     if(!v)return;
     if(!v.label||!(num(v.price)>0))return say('Indiquez un intitulé et un montant.');
     const part=await split(v,x);
@@ -408,8 +439,8 @@ const actions={
     mutate(d=>{d.events=d.events.filter(e=>e.id!==id);d.expenses=d.expenses.filter(x=>x.event!==id);d.payments=d.payments.filter(p=>p.event!==id);d.items.forEach(i=>{if(i.gift?.event===id)delete i.gift})});
   },
   async config(){
-    const form=ask('Réglages',[['name','Votre prénom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||''],...(cfg.token?[]:[['invite','Ou collez ici le lien d’invitation','text','']])]);
-    if(cfg.token)$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="invite">Copier un lien d’invitation</button><br><small>Ce lien contient le token : il donne accès à toutes les données. Envoyez-le en privé.</small></p>');
+    const form=ask('Réglages',[['name','Votre prénom et nom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||''],['invite','Lien d’invitation (facultatif, à coller ici)','text','']]);
+
     if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="weights">Nombre de parts</button></p>');
     if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
     const v=await form;
@@ -458,7 +489,7 @@ const actions={
   async weights(){
     $('dialog').close();
     await new Promise(r=>setTimeout(r,50));
-    const people=[...db.people];
+    const people=known();
     const v=await ask('Nombre de parts par personne',people.map((p,i)=>['w'+i,esc(p),'text',weight(p)]));
     if(!v)return;
     const n=people.map((p,i)=>num(v['w'+i]));
@@ -471,13 +502,18 @@ const actions={
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
-    const l=db.lists.find(x=>x.id===list);
-    const v=await itemForm({},isDest(l)?[]:[['share','Montrer cette idée à la personne concernée (elle pourra l’accepter)','check','']]);
-    if(v)mutate(d=>d.items.push({id:uid(),list,by:me(),order:Date.now(),...v,share:!!v.share}));
+    const l=db.lists.find(x=>x.id===list),manager=l.owner===me()&&!isDest(l);
+    const v=await itemForm({},isDest(l)?[]:manager?[surpriseField(l,false)]:[['share','Montrer cette idée à la personne concernée (elle pourra l’accepter)','check','']]);
+    if(!v)return;
+    const {surprise,share,...data}=v;
+    mutate(d=>d.items.push({id:uid(),list,by:me(),order:Date.now(),...data,share:!!share,accepted:manager&&!surprise}));
   },
   async edit(id){
-    const v=await itemForm(itemOf(db,id));
-    if(v)mutate(d=>Object.assign(itemOf(d,id),v));
+    const it=itemOf(db,id),l=db.lists.find(x=>x.id===it.list),manager=l.owner===me()&&!isDest(l)&&it.by===me();
+    const v=await itemForm(it,manager?[surpriseField(l,!(it.accepted||it.share))]:[]);
+    if(!v)return;
+    const {surprise,...data}=v;
+    mutate(d=>Object.assign(itemOf(d,id),data,manager&&{accepted:!surprise,share:false}));
   },
   async del(id){
     if(await ask('Supprimer ce cadeau ?',[]))mutate(d=>itemOf(d,id).deleted=true);
@@ -486,15 +522,16 @@ const actions={
     const it=itemOf(db,id),g=it.gift,l=db.lists.find(x=>x.id===it.list),before=JSON.stringify(g);
     let ev=myEvents().find(e=>e.id===(g?g.event:eventId));
     if(!ev){
-      if(!openEvents().length)return say('Aucun événement ouvert : créez-en un ou rouvrez-en un.');
-      const c=await ask('Pour quel événement ?',[['event','Événement','select','',openEvents().map(e=>[e.id,e.name])]]);
+      const fits=openEvents().filter(e=>{const gr=db.groups.find(x=>x.id===e.group);return!gr||[l.owner,...l.dest].some(p=>gr.members.includes(p))});
+      if(!fits.length)return say('Aucun événement ouvert : créez-en un ou rouvrez-en un.');
+      const c=await ask('Pour quel événement ?',[['event','Événement','select','',fits.map(e=>[e.id,e.name])]]);
       if(!c)return;
       ev=myEvents().find(e=>e.id===c.event);
     }
     const people=ev.members.filter(m=>!l.dest.includes(m));
     if(!people.length)return say('Aucun participant possible pour ce cadeau.');
     const mode=g?.mode||'equal';
-    const v=await ask('Offrir : '+it.title,[['by','Qui paye ?','select',g?.by||me(),people.map(p=>[p,p])],['price','Prix en euros (vide si pas encore acheté)','text',g?.price?g.price/100:''],['parts','Qui participe ?','checks',g?.parts||[me()],people],['mode','Répartition (avancé)','select',mode,MODES]]);
+    const v=await ask('Offrir : '+it.title,[['by','Qui paye ?','select',g?.by||me(),people.map(p=>[p,disp(p)])],['price','Prix en euros (vide si pas encore acheté)','text',g?.price?g.price/100:''],['parts','Qui participe ?','checks',g?.parts||[me()],people],['mode','Répartition (avancé)','select',mode,MODES]]);
     if(!v)return;
     const part=await split(v,g);
     if(!part)return;
@@ -503,12 +540,32 @@ const actions={
   },
   free:id=>mutate(d=>{const i=itemOf(d,id);if(!i.gift||!canEdit(i.gift))throw Error('La réservation a changé.');delete i.gift}),
   async event(id){
-    const e=db.events.find(x=>x.id===id);
-    const v=await ask('Événement',[['name','Nom','text',e?.name||''],['date','Date','date',e?.date||''],['members','Participants','checks',e?.members||[me()],[...new Set([...db.people,...(e?.members||[])])]],['other','Inviter d’autres prénoms (virgules)','text','']]);
+    const e=db.events.find(x=>x.id===id),gs=myGroups();
+    let group=db.groups.find(g=>g.id===e?.group);
+    if(!group){
+      if(!gs.length)return say('Créez d’abord un groupe.');
+      group=gs[0];
+      if(gs.length>1){const c=await ask('Pour quel groupe ?',[['g','Groupe','select','',gs.map(g=>[g.id,g.name])]]);if(!c)return;group=gs.find(g=>g.id===c.g)}
+    }
+    const people=[...new Set([...known(group.members),...(e?.members||[])])];
+    const v=await ask('Événement',[['name','Nom','text',e?.name||''],['date','Date','date',e?.date||''],['members','Participants','checks',e?.members||[me()],people]]);
     if(!v||!v.name)return;
-    const extra=v.other.split(',').map(s=>s.trim()).filter(Boolean).map(n=>db.people.find(p=>p.toLowerCase()===n.toLowerCase())||n);
-    const data={name:v.name,date:v.date,members:[...new Set([me(),...v.members,...extra])]};
-    mutate(d=>{addPeople(d,data.members);const x=d.events.find(x=>x.id===id);x?Object.assign(x,data):d.events.push({id:uid(),creator:me(),...data})});
+    const data={...v,group:group.id,members:[...new Set([me(),...v.members])]};
+    mutate(d=>{const x=d.events.find(x=>x.id===id);x?Object.assign(x,data):d.events.push({id:uid(),creator:me(),...data})});
+  },
+  async group(id){
+    const g=db.groups.find(x=>x.id===id);
+    const people=[...new Set([...(g?.members||[]),...known()])].filter(p=>p!==me());
+    const v=await ask('Groupe',[['name','Nom du groupe','text',g?.name||''],['members','Membres (vous en faites partie)','checks',g?.members||[],people]]);
+    if(!v||!v.name)return;
+    const members=[me(),...v.members];
+    mutate(d=>{
+      const x=d.groups.find(x=>x.id===id);
+      if(!x)return void d.groups.push({id:uid(),creator:me(),name:v.name,members});
+      const out=x.members.filter(m=>!members.includes(m));
+      d.events.filter(e=>e.group===id).forEach(e=>e.members=e.members.filter(m=>!out.includes(m)));
+      Object.assign(x,{name:v.name,members});
+    });
   },
   async pay(event,b){
     const other=b.dataset.p,net=+b.dataset.v;
