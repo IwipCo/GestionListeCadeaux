@@ -376,7 +376,7 @@ const views={
 function render(){
   paint();
   $('nav').innerHTML=[['mine','📝 Mes listes'],['others','🎁 Voir toutes les listes'],['events','📅 Événements'],['budget','💶 Budget'],['groups','👥 Groupes']].map(([k,t])=>`<button data-a="tab" data-id="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
-  $('main').innerHTML=`<small>Connecté : ${esc(me())}</small>`+views[tab]();
+  $('main').innerHTML=`<small>Connecté : ${esc(disp(me()))}</small>`+views[tab]();
   flipped='';
   showPhotos();
 }
@@ -468,7 +468,7 @@ const actions={
     $('dialog').close();
     await new Promise(r=>setTimeout(r,50));
     const old=[...family()];
-    const v=await ask('Mes proches',[...old.map((n,i)=>['n'+i,esc(n)+' : renommer (vider pour retirer)','text',n]),['add','Ajouter des prénoms (enfant, conjoint), séparés par des virgules','text','']]);
+    const v=await ask('Mes proches',[...old.map((n,i)=>['n'+i,esc(disp(n))+' : renommer (vider pour retirer)','text',n]),['add','Ajouter des prénoms (enfant, conjoint), séparés par des virgules','text','']]);
     if(!v)return;
     const added=v.add.split(',').map(n=>n.trim()).filter(Boolean);
     mutate(d=>{
