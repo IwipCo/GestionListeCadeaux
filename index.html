@@ -450,7 +450,7 @@ const actions={
   async config(){
     const form=ask('Réglages',[['name','Votre prénom et nom','text',cfg.name||''],['owner','Compte GitHub du dépôt de données','text',cfg.owner||''],['repo','Dépôt privé','text',cfg.repo||''],['path','Fichier','text',cfg.path||'data.json'],['token','Token GitHub','password',cfg.token||''],['invite','Lien d’invitation (facultatif, à coller ici)','text','']]);
 
-    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button></p>');
+    if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin','<p><button type="button" data-a="family">Gérer mes proches</button> <button type="button" data-a="merge">Fusionner un doublon</button></p>');
     if(ready())$('dialog .actions').insertAdjacentHTML('beforebegin',picker('bg','Fond',[['#e4e5e8','Gris clair'],['#f3ecde','Sable'],['#2b2c30','Anthracite']])+picker('ink','Texte',[['#17302b','Sapin foncé'],['#1b2a4a','Bleu nuit'],['#f3ecde','Crème']])+picker('deco','Déco (bordures, boutons)',[['#0f5c4d','Sapin'],['#1d4e9e','Bleu'],['#6b2fa0','Violet'],['#a51d2d','Rouge'],['#d97706','Orange'],['#a8256b','Rose']])+picker('accent','Accent (onglet actif, payeur, disponible, rubans)',[['#c2185b','Framboise'],['#1d4e9e','Bleu'],['#1b7a4b','Vert'],['#d97706','Orange'],['#6b2fa0','Violet']]));
     const v=await form;
     if(!v)return;
@@ -507,6 +507,20 @@ const actions={
   onlyFree:()=>{onlyFree=!onlyFree;render()},
   showOld:()=>{showOld=!showOld;render()},
   state:(id,b)=>{const k=b.dataset.k;mutate(d=>{const i=itemOf(d,id);i.state=i.state===k?'':k})},
+  async merge(){
+    $('dialog').close();
+    await new Promise(r=>setTimeout(r,50));
+    const first=n=>n.split(' ')[0].toLowerCase();
+    const twins=db.people.filter(p=>p!==me()&&first(p)===first(me()));
+    if(!twins.length)return say('Aucun autre profil avec votre prénom.');
+    const v=await ask('Fusionner avec « '+me()+' »',[['old','Mon autre profil (action définitive)','select','',twins.map(p=>[p,p])]]);
+    if(!v)return;
+    mutate(d=>{
+      const relatives=[...new Set([...(d.family[v.old]||[]),...(d.family[me()]||[])])];
+      renameAll(d,v.old,me());
+      d.family[me()]=relatives.filter(p=>p!==me());
+    });
+  },
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
