@@ -260,14 +260,17 @@ const known=(ms=[...mates()])=>[...new Set(ms.flatMap(p=>[p,...(db.family[p]||[]
 const disp=n=>{const [f,...r]=String(n).split(' ');return r.length&&known().some(p=>p!==n&&p.split(' ')[0]===f)?f+' '+r.at(-1)[0]+'.':f};
 const myEvents=()=>db.events.filter(e=>e.members.includes(me()));
 const isDest=l=>l.dest.includes(me());
-const visible=(it,l)=>isDest(l)?!it.deleted&&(l.dest.includes(it.by)||it.accepted||it.share):!it.deleted||!!it.gift;
+const visible=(it,l)=>baseVisible(it,l)&&(it.state!=='hidden'||it.by===me()||l.owner===me()||(!!it.gift&&canEdit(it.gift)));
+const baseVisible=(it,l)=>isDest(l)?!it.deleted&&(l.dest.includes(it.by)||it.accepted||it.share):!it.deleted||!!it.gift;
 
 /* Affichage */
 const btn=(a,id,t)=>`<button data-a="${a}" data-id="${id||''}">${t}</button>`;
 const link=u=>/^https?:\/\//i.test(u)?u:'';
 const linksOf=it=>it.links||(it.link?[it.link]:[]);
 const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return'Voir un exemple'}};
-const isFree=i=>!i.gift&&!i.struck&&!i.deleted;
+const isFree=i=>!i.gift&&!i.struck&&!i.deleted&&i.state!=='hidden';
+const STATES={think:'🤔 En réflexion',hidden:'🙈 Masqué aux autres'};
+const stateTag=i=>STATES[i.state]?`<span class="badge">${STATES[i.state]}</span> `:'';
 const badge=(i,l)=>isDest(l)?'':i.gift?`<span class="badge">${i.gift.price?'🎁 Acheté':'⏳ Réservé'}</span> `:isFree(i)?'<span class="badge free">Disponible</span> ':'';
 const hidden=(i,l)=>{
   if(isDest(l)||l.dest.includes(i.by)||i.accepted||i.share)return'';
@@ -298,7 +301,11 @@ function itemHtml(it,l,rank,sort){
   }
   if(!it.deleted&&(it.by===me()||l.owner===me()))actions+=btn('edit',it.id,'Modifier')+btn('del',it.id,'Supprimer');
   if(l.owner===me()&&!it.deleted&&!(pending&&isDest(l)))actions+=btn('strike',it.id,it.struck?'Rétablir':'Barrer');
-  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)||it.by===l.owner?'':mates().has(it.by)?', idée de '+esc(disp(it.by)):''}${it.deleted?' (retiré de la liste)':''}</small>
+  if(!it.deleted&&(l.owner===me()||(isDest(l)&&it.by===me()))){
+    const toggle=(k,on,off)=>`<button data-a="state" data-id="${it.id}" data-k="${k}">${it.state===k?off:on}</button>`;
+    actions+=toggle('think','🤔 Je réfléchis','✅ C’est décidé')+toggle('hidden','🙈 Masquer','👁️ Afficher');
+  }
+  return`<div class="item ${rank===1?'p1':'p2'} ${g&&!isDest(l)?'taken':''}" data-item="${it.id}"><div class="${it.struck?'struck':''}">${badge(it,l)}${stateTag(it)}${hidden(it,l)}${sort?'<span class="grip" aria-label="Déplacer">☰</span>':''}<b>${rank}. ${esc(it.title)}</b> <small>${l.dest.includes(it.by)||it.by===l.owner?'':mates().has(it.by)?', idée de '+esc(disp(it.by)):''}${it.deleted?' (retiré de la liste)':''}</small>
   ${link(it.image)?`<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`:''}
   ${it.note?`<p class="note">${esc(it.note)}</p>`:''}
   ${linksOf(it).filter(link).map(u=>`<div>🔗 <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(host(u))}</a></div>`).join('')}${status}${it.struck?'<p><small>Barré par le propriétaire de la liste.</small></p>':''}<div class="row">${actions}</div></div></div>`;
@@ -499,6 +506,7 @@ const actions={
   theme(id){const [k,v]=id.split(':');setTheme(k,v)},
   onlyFree:()=>{onlyFree=!onlyFree;render()},
   showOld:()=>{showOld=!showOld;render()},
+  state:(id,b)=>{const k=b.dataset.k;mutate(d=>{const i=itemOf(d,id);i.state=i.state===k?'':k})},
   accept:id=>mutate(d=>{const i=itemOf(d,id);i.accepted=true;i.share=false}),
   refuse:id=>mutate(d=>{itemOf(d,id).share=false}),
   async add(list){
